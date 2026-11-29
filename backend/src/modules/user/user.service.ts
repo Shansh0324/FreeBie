@@ -5,6 +5,8 @@ import { MESSAGES } from '../../constants/messages';
 import { hashPassword, comparePassword } from '../../utils/password';
 import { sendEmail, emailTemplates } from '../../utils/email';
 import { IUser } from '../auth/auth.types';
+import { cloudinaryService } from '../upload/cloudinary.service';
+import { purgeUserData } from './user.cleanup';
 
 export class UserService {
   /**
@@ -35,25 +37,24 @@ export class UserService {
       throw new ApiError(404, MESSAGES.AUTH.USER_NOT_FOUND);
     }
 
-    // Lazy load to avoid circular dependencies if any
-    const { cloudinaryService } = await import('../upload/cloudinary.service');
 
-    // 1. Delete old image if it exists
-    if (user.profileImagePublicId) {
-      await cloudinaryService.deleteImage(user.profileImagePublicId);
-    }
-
-    // 2. Upload new image
+    // 1. Upload the new image first so a failed upload never leaves the user without a photo
     const { url, publicId } = await cloudinaryService.uploadImage(buffer);
 
-    // 3. Update database
+    // 2. Update database
     const updatedUser = await userRepository.update(userId, {
       profileImageUrl: url,
       profileImagePublicId: publicId,
     });
 
     if (!updatedUser) {
+      await cloudinaryService.deleteImage(publicId);
       throw new ApiError(404, MESSAGES.AUTH.USER_NOT_FOUND);
+    }
+
+    // 3. Remove the previous image
+    if (user.profileImagePublicId) {
+      await cloudinaryService.deleteImage(user.profileImagePublicId);
     }
 
     return url;
@@ -143,11 +144,24 @@ export class UserService {
       throw new ApiError(404, MESSAGES.AUTH.USER_NOT_FOUND);
     }
 
-    // Soft delete user profile in DB
-    await userRepository.deleteSoft(userId);
-
     // Revoke all sessions immediately
     await authRepository.revokeAllSessionsForUser(userId);
+
+    // Soft delete the account record (kept for order history), release the email so the person
+    // can sign up again, and remove personal data that has no reason to outlive the account
+    // (anonymise before soft-deleting: the user query helpers skip deleted accounts)
+    await userRepository.update(userId, {
+      email: `deleted+${userId}@deleted.freebie.app`,
+      name: 'Deleted user',
+      avatar: '',
+      profileImageUrl: null,
+      profileImagePublicId: null,
+    });
+    await userRepository.deleteSoft(userId);
+    if (user.profileImagePublicId) {
+      await cloudinaryService.deleteImage(user.profileImagePublicId);
+    }
+    await purgeUserData(userId);
 
     return MESSAGES.USER.ACCOUNT_DELETED;
   }

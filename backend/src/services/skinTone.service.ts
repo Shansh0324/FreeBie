@@ -1,3 +1,13 @@
+/**
+ * The analysis service rejected the photo itself; the message is safe to show the user.
+ */
+export class PhotoRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PhotoRejectedError';
+  }
+}
+
 export class SkinToneService {
   private static readonly API_URL = process.env.SKIN_TONE_API_URL || 'http://localhost:8000/api/v1/analyze';
   private static readonly MAX_RETRIES = 3;
@@ -21,6 +31,12 @@ export class SkinToneService {
           body: formData,
         });
 
+        // 4xx means the photo itself can't be analyzed (no face, too dark...); retrying won't help
+        if (response.status >= 400 && response.status < 500) {
+          const body: any = await response.json().catch(() => ({}));
+          throw new PhotoRejectedError(typeof body.detail === 'string' ? body.detail : 'The photo could not be analyzed.');
+        }
+
         if (!response.ok) {
           throw new Error(`Skin Tone API failed with status ${response.status}: ${await response.text()}`);
         }
@@ -28,6 +44,7 @@ export class SkinToneService {
         const data = await response.json();
         return data; // Expected to match the JSON schema from Python service
       } catch (error: any) {
+        if (error instanceof PhotoRejectedError) throw error;
         attempt++;
         console.error(`[SkinToneService] Attempt ${attempt} failed:`, error.message);
         

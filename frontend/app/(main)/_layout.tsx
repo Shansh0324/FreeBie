@@ -4,6 +4,9 @@ import { Image, View, DeviceEventEmitter } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import TailoTransitionOverlay from '../../src/components/animations/TailoTransitionOverlay';
 import { useCartStore } from '../../src/store/useCartStore';
+import { useFavoritesStore } from '../../src/store/useFavoritesStore';
+import { useNotificationStore } from '../../src/store/useNotificationStore';
+import { useAuthStore } from '../../src/store/useAuthStore';
 
 const homeIcon = require('../../assets/home.png');
 const chatIcon = require('../../assets/vec.png');
@@ -15,11 +18,16 @@ export default function MainLayout() {
   const router = useRouter();
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [transitionParams, setTransitionParams] = useState<any>(null);
-  const fetchCart = useCartStore(state => state.fetchCart);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const cartCount = useCartStore((state) => state.itemCount);
 
+  // Load the user's cart, saved items and unread notifications once per session
   useEffect(() => {
-    fetchCart();
-  }, [fetchCart]);
+    if (!isAuthenticated) return;
+    useCartStore.getState().fetchCart();
+    useFavoritesStore.getState().fetchWishlist();
+    useNotificationStore.getState().refreshUnreadCount();
+  }, [isAuthenticated]);
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('START_CHAT_TRANSITION', (params) => {
@@ -101,6 +109,13 @@ export default function MainLayout() {
           name="cart"
           options={{
             title: 'Cart',
+            tabBarBadge: cartCount > 0 ? (cartCount > 99 ? '99+' : cartCount) : undefined,
+            tabBarBadgeStyle: {
+              backgroundColor: '#111111',
+              color: '#FFFFFF',
+              fontSize: 10,
+              fontFamily: 'Inter_600SemiBold',
+            },
             tabBarIcon: ({ color }) => (
               <Image source={cartIcon} style={{ width: 24, height: 24, tintColor: color }} resizeMode="contain" />
             ),

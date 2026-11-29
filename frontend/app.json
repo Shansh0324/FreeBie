@@ -27,7 +27,10 @@
       "expo-font",
       "expo-web-browser",
       "expo-router",
-      "expo-location"
+      "expo-location",
+      "expo-audio",
+      "expo-video",
+      "expo-asset"
     ],
     "extra": {
       "eas": {

@@ -55,10 +55,13 @@ class BiSeNet(nn.Module):
 
 def get_bisenet_model(num_classes: int = 19, weights_path: str = None) -> nn.Module:
     model = BiSeNet(n_classes=num_classes)
+    # Without real weights this network outputs noise, so callers must not trust its masks
+    model.weights_loaded = False
     if weights_path:
         try:
             model.load_state_dict(torch.load(weights_path, map_location='cpu'))
             model.eval()
+            model.weights_loaded = True
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning(f"Could not load BiSeNet weights from {weights_path}: {e}")

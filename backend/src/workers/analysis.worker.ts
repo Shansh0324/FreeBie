@@ -1,6 +1,6 @@
 import { chatEvents, CHAT_EVENTS, ImageUploadPayload } from '../events/chat.events';
 import { CloudinaryService } from '../services/cloudinary.service';
-import { SkinToneService } from '../services/skinTone.service';
+import { SkinToneService, PhotoRejectedError } from '../services/skinTone.service';
 import { SkinToneAnalysis } from '../models/SkinToneAnalysis';
 import { ChatAttachment } from '../models/ChatAttachment';
 import { UserProfile } from '../models/UserProfile';
@@ -25,7 +25,8 @@ export function startAnalysisWorker() {
 
       if (analysisResult.status === 'rejected') {
         console.error('[AnalysisWorker] Skin Tone Analysis failed:', analysisResult.reason);
-        await SkinToneAnalysis.findByIdAndUpdate(analysisId, { status: 'failed' });
+        const failure_reason = analysisResult.reason instanceof PhotoRejectedError ? analysisResult.reason.message : undefined;
+        await SkinToneAnalysis.findByIdAndUpdate(analysisId, { status: 'failed', failure_reason });
         chatEvents.emit(CHAT_EVENTS.ANALYSIS_FAILED, { analysisId, messageId, error: analysisResult.reason });
         return;
       }
@@ -74,11 +75,18 @@ export function startAnalysisWorker() {
         });
       }
 
-      console.log(`[AnalysisWorker] Analysis ${analysisId} completed successfully.`);
+      const pct = (value: any) => (typeof value === 'number' ? `${Math.round(value * 100)}%` : '?');
+      console.log(
+        `[AnalysisWorker] Analysis ${analysisId} completed: ${analysisData.skinTone} (${pct(analysisData.confidence?.tone)}) / ` +
+        `${analysisData.undertone} (${pct(analysisData.confidence?.undertone)}) / ${analysisData.season}`
+      );
       chatEvents.emit(CHAT_EVENTS.SKIN_ANALYSIS_COMPLETED, { analysisId, messageId, data: analysisData });
       
     } catch (error) {
       console.error('[AnalysisWorker] Fatal error:', error);
+      // Without this, the waiting chat stream would sit until its 30s timeout
+      await SkinToneAnalysis.findByIdAndUpdate(payload.analysisId, { status: 'failed' }).catch(() => {});
+      chatEvents.emit(CHAT_EVENTS.ANALYSIS_FAILED, { analysisId: payload.analysisId, messageId: payload.messageId, error });
     }
   });
   

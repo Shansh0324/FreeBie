@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authController } from './auth.controller';
 import { validate } from '../../middleware/validation.middleware';
 import { protect } from '../../middleware/auth.middleware';
-import { authLimiter, loginLimiter, otpLimiter } from '../../middleware/rateLimit.middleware';
+import { authLimiter, refreshLimiter, loginLimiter, otpLimiter } from '../../middleware/rateLimit.middleware';
 import {
   signupSchema,
   verifyEmailSchema,
@@ -31,7 +31,7 @@ authRouter.post('/resend-otp', validate(resendOtpSchema), otpLimiter, authContro
 authRouter.post('/login', validate(loginSchema), loginLimiter, authController.login);
 
 // Refresh Access Token Route
-authRouter.post('/refresh', validate(refreshSchema), authLimiter, authController.refresh);
+authRouter.post('/refresh', validate(refreshSchema), refreshLimiter, authController.refresh);
 
 // Logout Route (Single session revocation)
 authRouter.post('/logout', validate(refreshSchema), authController.logout);

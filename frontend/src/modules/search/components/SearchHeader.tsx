@@ -1,8 +1,9 @@
 import React, { forwardRef } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
-import { Search, Mic, Bell } from 'lucide-react-native';
+import { Search } from 'lucide-react-native';
 import useTheme from '../../../hooks/useTheme';
+import { NotificationBell } from '../../../components/shared/Header';
 
 interface SearchHeaderProps {
   searchQuery: string;
@@ -22,9 +23,7 @@ export const SearchHeader = forwardRef<TextInput, SearchHeaderProps>(
             <Image source={require('../../../../assets/arrow.png')} style={{ width: 26, height: 26, tintColor: colors.text }} />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Search</Text>
-          <TouchableOpacity style={styles.iconButton}>
-            <Bell size={22} color={colors.text} />
-          </TouchableOpacity>
+          <NotificationBell style={styles.iconButton} />
         </View>
         
         <View style={[styles.searchBar, { backgroundColor: colors.inputBackground, borderColor: colors.border }]}>
@@ -40,9 +39,6 @@ export const SearchHeader = forwardRef<TextInput, SearchHeaderProps>(
             returnKeyType="search"
             autoFocus
           />
-          <TouchableOpacity>
-            <Mic size={20} color={colors.textSecondary} />
-          </TouchableOpacity>
         </View>
       </View>
     );

@@ -16,10 +16,10 @@ export const validate = (schema: AnyZodObject) => {
         params: req.params,
       });
 
-      // Assign back validated and type-cast values to the request object
-      req.body = parsed.body;
-      req.query = parsed.query;
-      req.params = parsed.params;
+      // Assign back validated and type-cast values, only for the parts the schema describes
+      if (parsed.body !== undefined) req.body = parsed.body;
+      if (parsed.query !== undefined) req.query = parsed.query;
+      if (parsed.params !== undefined) req.params = parsed.params;
 
       next();
     } catch (error) {
@@ -30,7 +30,8 @@ export const validate = (schema: AnyZodObject) => {
           message: err.message,
         }));
 
-        next(new ApiError(400, MESSAGES.SYSTEM.VALIDATION_ERROR, formattedErrors));
+        // Lead with the first problem so the app can show it as-is
+        next(new ApiError(400, formattedErrors[0]?.message || MESSAGES.SYSTEM.VALIDATION_ERROR, formattedErrors));
         return;
       }
       next(error);

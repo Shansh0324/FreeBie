@@ -25,29 +25,70 @@ export const ENDPOINTS = {
     LIST: '/products',
     TRENDING: '/products/trending',
     SEARCH: '/products/search',
-    BY_SLUG: (slug: string) => `/products/${slug}`,
+    BY_SLUG: (slug: string) => `/products/${encodeURIComponent(slug)}`,
     CATEGORIES: '/products/categories',
-    DETAIL: (id: string) => `/products/${id}`,
+    COLORS: '/products/colors',
+    REVIEWS: (slug: string) => `/products/${encodeURIComponent(slug)}/reviews`,
   },
   WISHLIST: {
     LIST: '/wishlist',
     TOGGLE: '/wishlist/toggle',
-    REMOVE: (productId: string) => `/wishlist/${productId}`,
+    REMOVE: (productId: string) => `/wishlist/${encodeURIComponent(productId)}`,
     CLEAR: '/wishlist',
+  },
+  CART: {
+    GET: '/cart',
+    ADD: '/cart/add',
+    QUANTITY: '/cart/quantity',
+    REMOVE: (productId: string, size: string) => `/cart/remove/${encodeURIComponent(productId)}/${encodeURIComponent(size)}`,
+    CLEAR: '/cart/clear',
+  },
+  ORDERS: {
+    LIST: '/orders',
+    CHECKOUT: '/orders/checkout',
+    DETAIL: (id: string) => `/orders/${id}`,
+    CANCEL: (id: string) => `/orders/${id}/cancel`,
+  },
+  ADDRESSES: {
+    LIST: '/addresses',
+    DETAIL: (id: string) => `/addresses/${id}`,
+    SET_DEFAULT: (id: string) => `/addresses/${id}/default`,
+  },
+  NOTIFICATIONS: {
+    LIST: '/notifications',
+    UNREAD_COUNT: '/notifications/unread-count',
+    READ_ALL: '/notifications/read-all',
+    READ: (id: string) => `/notifications/${id}/read`,
+    DETAIL: (id: string) => `/notifications/${id}`,
+  },
+  PROFILE: {
+    GET: '/profile',
+    MEASUREMENTS: '/profile/measurements',
+    AVATAR: '/profile/avatar',
+  },
+  WARDROBE: {
+    LIST: '/wardrobe',
+    CATEGORIES: '/wardrobe/categories',
+    DETAIL: (id: string) => `/wardrobe/${id}`,
   },
   AI: {
     TRY_ON: '/ai/try-on',
+    TRY_ON_STATUS: (jobId: string) => `/ai/try-on/${jobId}`,
     HISTORY: '/ai/history',
+    HISTORY_ITEM: (id: string) => `/ai/history/${id}`,
   },
   CHAT: {
     START_SESSION: '/chat/session/start',
     MESSAGE: '/chat/message',
     MESSAGE_STREAM: '/chat/message/stream',
+    IMAGE_ANALYSIS: '/chat/message/image-analysis',
+    MEASUREMENT_CALLBACK_STREAM: '/chat/message/measurement-callback-stream',
     MESSAGE_FEEDBACK: (messageId: string) => `/chat/message/${messageId}/feedback`,
-    CONVERSATIONS: (limit: number = 10, offset: number = 0, search?: string) => `/chat/conversations?limit=${limit}&offset=${offset}${search ? `&search=${encodeURIComponent(search)}` : ''}`,
+    CONVERSATIONS: ({ limit = 20, offset = 0, search }: { limit?: number; offset?: number; search?: string } = {}) =>
+      `/chat/conversations?limit=${limit}&offset=${offset}${search ? `&search=${encodeURIComponent(search)}` : ''}`,
     CONVERSATION: (id: string) => `/chat/conversation/${id}`,
     DELETE_CONVERSATION: (id: string) => `/chat/conversation/${id}`,
-  }
+  },
 } as const;
 
 export default ENDPOINTS;

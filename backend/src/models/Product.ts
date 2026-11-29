@@ -1,11 +1,15 @@
 import { Schema, model } from 'mongoose';
 
+export const DEFAULT_PRODUCT_SIZES = ['S', 'M', 'L', 'XL', 'XXL'];
+
 export interface IComment {
   commentId: string;
+  userId: string;
   username: string;
   rating: number;
   comment: string;
   likes: number;
+  verifiedPurchase: boolean;
   createdAt: Date;
 }
 
@@ -29,6 +33,7 @@ export interface IProduct {
   totalReviews: number;
   comments: IComment[];
   stock: number;
+  sizes: string[];
   views: number;
   wishlistCount: number;
   trendingScore: number;
@@ -44,6 +49,14 @@ const commentSchema = new Schema<IComment>(
     commentId: {
       type: String,
       required: true,
+    },
+    userId: {
+      type: String,
+      default: '',
+    },
+    verifiedPurchase: {
+      type: Boolean,
+      default: false,
     },
     username: {
       type: String,
@@ -79,7 +92,6 @@ const productSchema = new Schema<IProduct>(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     title: {
       type: String,
@@ -91,7 +103,6 @@ const productSchema = new Schema<IProduct>(
       required: true,
       unique: true,
       lowercase: true,
-      index: true,
     },
     description: {
       type: String,
@@ -168,6 +179,10 @@ const productSchema = new Schema<IProduct>(
       default: 0,
       min: 0,
     },
+    sizes: {
+      type: [String],
+      default: () => [...DEFAULT_PRODUCT_SIZES],
+    },
     views: {
       type: Number,
       default: 0,
@@ -202,6 +217,8 @@ const productSchema = new Schema<IProduct>(
   },
   {
     timestamps: true,
+    // `collection` is a catalogue field here (e.g. "Summer Drop"), not the Mongoose option
+    suppressReservedKeysWarning: true,
   }
 );
 

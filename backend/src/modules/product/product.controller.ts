@@ -14,7 +14,6 @@ export class ProductController {
       category: req.query.category as string | undefined,
       collection: req.query.collection as string | undefined,
       color: req.query.color as string | undefined,
-      status: req.query.status as string | undefined,
       tag: req.query.tag as string | undefined,
       minPrice: req.query.minPrice ? parseFloat(req.query.minPrice as string) : undefined,
       maxPrice: req.query.maxPrice ? parseFloat(req.query.maxPrice as string) : undefined,
@@ -69,21 +68,17 @@ export class ProductController {
    * Fetch all product categories mapped to ICategory format
    */
   getCategories = asyncHandler(async (_req: Request, res: Response) => {
-    const rawCategories = await productService.getCategories();
-    
-    // Map distinct string categories to ICategory mock objects
-    const categories = rawCategories.map((cat: string, index: number) => ({
-      id: `cat_${index + 1}`,
-      name: cat,
-      slug: cat.toLowerCase().replace(/\s+/g, '-'),
-      description: `Premium collection of ${cat}`,
-      image: 'https://via.placeholder.com/300?text=' + encodeURIComponent(cat),
-      parentId: null,
-      isActive: true,
-      productCount: 10 // Mock count
-    }));
-
+    const categories = await productService.getCategories();
     res.status(200).json(new ApiResponse(200, categories, 'Categories fetched successfully.'));
+  });
+
+  /**
+   * GET /products/colors
+   * Colours available across active products, for the colour filter chips
+   */
+  getColors = asyncHandler(async (_req: Request, res: Response) => {
+    const colors = await productService.getColors();
+    res.status(200).json(new ApiResponse(200, colors, 'Colours fetched successfully.'));
   });
 
   /**
@@ -97,7 +92,7 @@ export class ProductController {
     // Pass user's id and info
     const userId = req.userId!;
     
-    const updatedProduct = await productService.addReview(slug, userId, rating, comment);
+    const updatedProduct = await productService.addReview(slug, userId, rating, comment.trim());
 
     res.status(200).json(new ApiResponse(200, updatedProduct, 'Review added successfully.'));
   });

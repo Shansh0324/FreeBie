@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Modal, StyleSheet, Text, View, Dimensions, Animated } from 'react-native';
+import { Modal, StyleSheet, Text, View, Dimensions, Animated, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '../../../hooks/useTheme';
 import { Image } from 'expo-image';
@@ -11,6 +13,10 @@ const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 interface AITransitionOverlayProps {
   visible: boolean;
   steps?: string[];
+  /** Cycle through the steps forever instead of stopping on the last one */
+  loop?: boolean;
+  /** Shows a minimize icon in the top-right corner */
+  onMinimize?: () => void;
 }
 
 const DEFAULT_LOADING_STEPS = [
@@ -21,8 +27,9 @@ const DEFAULT_LOADING_STEPS = [
   'Finalizing result...',
 ];
 
-export const AITransitionOverlay: React.FC<AITransitionOverlayProps> = ({ visible, steps = DEFAULT_LOADING_STEPS }) => {
+export const AITransitionOverlay: React.FC<AITransitionOverlayProps> = ({ visible, steps = DEFAULT_LOADING_STEPS, loop = false, onMinimize }) => {
   const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
   const [currentStep, setCurrentStep] = useState(0);
 
   // Animation Values
@@ -56,23 +63,23 @@ export const AITransitionOverlay: React.FC<AITransitionOverlayProps> = ({ visibl
         if (prev < steps.length - 1) {
           return prev + 1;
         }
-        return steps.length - 1; // Stay on last step
+        return loop ? 0 : steps.length - 1; // Restart or stay on last step
       });
     }, 2500);
 
     return () => {
       clearInterval(interval);
     };
-  }, [visible, steps]);
+  }, [visible, steps, loop]);
 
   if (!visible) return null;
 
   return (
-    <Modal transparent visible={visible} animationType="fade">
+    <Modal transparent visible={visible} animationType="fade" onRequestClose={onMinimize}>
       <StatusBar style="light" backgroundColor="transparent" translucent />
       <View style={styles.container}>
         {/* Solid Dark Background */}
-        <View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#191919' }]} />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: '#191919' }]} />
 
         {/* Vector Strips */}
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -109,6 +116,12 @@ export const AITransitionOverlay: React.FC<AITransitionOverlayProps> = ({ visibl
             )}
           </View>
         </View>
+
+        {onMinimize && (
+          <Pressable onPress={onMinimize} hitSlop={12} style={[styles.minimizeButton, { top: insets.top + 12 }]}>
+            <Ionicons name="contract-outline" size={20} color="rgba(255,255,255,0.9)" />
+          </Pressable>
+        )}
       </View>
     </Modal>
   );
@@ -122,6 +135,7 @@ const styles = StyleSheet.create({
   stepsContainer: { alignItems: 'center', width: '100%', marginTop: 20 },
   stepRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   activeStepText: { fontSize: 18, fontWeight: '600', fontFamily: 'Mona-Sans', letterSpacing: 0.5 },
+  minimizeButton: { position: 'absolute', right: 20, zIndex: 20, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
   vectorStrip: {
     position: "absolute",
     opacity: 0.08,

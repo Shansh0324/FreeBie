@@ -26,14 +26,9 @@ export const wishlistService = {
   /**
    * Toggle item in wishlist (add/remove)
    */
-  toggleItem: async (item: {
-    productId: string;
-    name: string;
-    price: number;
-    thumbnail: string;
-  }): Promise<ApiResponse<WishlistToggleResponse>> => {
+  toggleItem: async (productId: string): Promise<ApiResponse<WishlistToggleResponse>> => {
     try {
-      const response = await client.post<ApiResponse<WishlistToggleResponse>>(ENDPOINTS.WISHLIST.TOGGLE, item);
+      const response = await client.post<ApiResponse<WishlistToggleResponse>>(ENDPOINTS.WISHLIST.TOGGLE, { productId });
       return response.data;
     } catch (error) {
       logger.error('[WishlistService] Error toggling wishlist item:', error);

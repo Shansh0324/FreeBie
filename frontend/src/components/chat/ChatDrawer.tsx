@@ -1,4 +1,4 @@
-import React, { memo, useRef, useEffect } from 'react';
+import React, { memo, useRef, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,25 +9,30 @@ import {
   SafeAreaView,
   Dimensions,
   Platform,
-  Image
+  Image,
+  Alert,
+  ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import {
-  X,
-  SquarePen,
-  Search,
-  Camera,
-  Ruler,
-  Sparkles,
-  Settings
-} from 'lucide-react-native';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { X, SquarePen, Search, Camera, Ruler, Sparkles, Settings } from 'lucide-react-native';
+import { InfiniteData, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import client from '../../api/axios/client';
 import { ENDPOINTS } from '../../api/endpoints';
+import useTheme from '../../hooks/useTheme';
+import { getErrorMessage } from '../../utils/errorHandler';
+import { IUser } from '../../types/auth.types';
 
-const { width, height } = Dimensions.get('window');
+const { height } = Dimensions.get('window');
 const MID_Y = height * 0.25;
+const PAGE_SIZE = 10;
+
+type ConversationSummary = {
+  _id: string;
+  title: string;
+  last_message_at?: string;
+};
 
 type ChatDrawerProps = {
   isOpen: boolean;
@@ -35,34 +40,63 @@ type ChatDrawerProps = {
   onClose: () => void;
   onNewChat: () => void;
   onSelectConversation: (id: string) => void;
-  user: any;
+  /** Called after a conversation was deleted on the server */
+  onConversationDeleted: (id: string) => void;
+  /** Starts the chat's photo upload flow for skin tone analysis */
+  onSkinToneAnalysis: () => void;
+  user: IUser | null;
   activeConversationId?: string | null;
 };
 
-const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, activeConversationId }: ChatDrawerProps) => {
+const getInitials = (name?: string) => {
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  return ((parts[0][0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+};
+
+const ChatDrawer = ({
+  isOpen,
+  onClose,
+  onNewChat,
+  onSelectConversation,
+  onConversationDeleted,
+  onSkinToneAnalysis,
+  user,
+  activeConversationId,
+}: ChatDrawerProps) => {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const { colors } = useTheme();
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [isManualRefresh, setIsManualRefresh] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const queryKey = useMemo(() => ['conversations', 'drawer', PAGE_SIZE], []);
 
   const {
     data,
     isLoading,
+    isError,
+    error,
+    refetch,
     fetchNextPage,
     hasNextPage,
-    isFetchingNextPage
+    isFetchingNextPage,
+    isFetchNextPageError,
   } = useInfiniteQuery({
-    queryKey: ['conversations', 10],
-    queryFn: async ({ pageParam = 0 }) => {
-      const res = await client.get(ENDPOINTS.CHAT.CONVERSATIONS(10, pageParam as number));
-      return res.data.success ? res.data.data : [];
+    queryKey,
+    queryFn: async ({ pageParam }): Promise<ConversationSummary[]> => {
+      const res = await client.get(ENDPOINTS.CHAT.CONVERSATIONS({ limit: PAGE_SIZE, offset: pageParam }));
+      return res.data?.data ?? [];
     },
-    getNextPageParam: (lastPage, allPages) => {
-      return lastPage.length === 10 ? allPages.length * 10 : undefined;
-    },
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length === PAGE_SIZE ? allPages.reduce((sum, page) => sum + page.length, 0) : undefined,
     initialPageParam: 0,
     enabled: isOpen,
-    staleTime: 1000 * 60 * 5,
   });
 
-  const conversations = data?.pages.flat() || [];
+  const conversations = data?.pages.flat() ?? [];
+  const errorMessage = useMemo(() => (error ? getErrorMessage(error) : ''), [error]);
 
   const scrollY = useRef(new Animated.Value(0)).current;
   const enterAnim = useRef(new Animated.Value(height)).current;
@@ -70,9 +104,9 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
 
   useEffect(() => {
     if (isOpen) {
-      if (flatListRef.current) {
-        flatListRef.current.scrollToOffset({ offset: 0, animated: false });
-      }
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      // The list can change from other screens (new chats, search, deletes); refresh on every open
+      if (data) refetch();
       Animated.spring(enterAnim, {
         toValue: 0,
         useNativeDriver: true,
@@ -85,7 +119,12 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
         useNativeDriver: true,
       }).start();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.profileImageUrl, user?.avatar]);
 
   const sheetTranslateY = scrollY.interpolate({
     inputRange: [-height, 0, MID_Y],
@@ -99,9 +138,69 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
     extrapolate: 'clamp',
   });
 
-  const renderRecentItem = ({ item }: { item: any }) => (
-    <TouchableOpacity style={styles.recentItem} onPress={() => onSelectConversation(item._id)}>
-      <Text style={styles.recentItemText} numberOfLines={1}>{item.title}</Text>
+  const handleManualRefresh = async () => {
+    setIsManualRefresh(true);
+    try {
+      await refetch();
+    } finally {
+      setIsManualRefresh(false);
+    }
+  };
+
+  const deleteConversation = async (item: ConversationSummary) => {
+    setDeletingId(item._id);
+    try {
+      await client.delete(ENDPOINTS.CHAT.DELETE_CONVERSATION(item._id));
+      queryClient.setQueryData<InfiniteData<ConversationSummary[], number>>(queryKey, (old) =>
+        old ? { ...old, pages: old.pages.map(page => page.filter(c => c._id !== item._id)) } : old
+      );
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      onConversationDeleted(item._id);
+    } catch (err) {
+      Alert.alert("Couldn't delete chat", getErrorMessage(err));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const confirmDelete = (item: ConversationSummary) => {
+    if (deletingId) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Alert.alert('Delete chat?', `"${item.title}" will be permanently deleted.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => deleteConversation(item) },
+    ]);
+  };
+
+  const renderRecentItem = ({ item }: { item: ConversationSummary }) => {
+    const isActive = item._id === activeConversationId;
+    const isDeleting = item._id === deletingId;
+    return (
+      <TouchableOpacity
+        style={[styles.recentItem, isActive && { backgroundColor: colors.surface }, isDeleting && { opacity: 0.5 }]}
+        onPress={() => onSelectConversation(item._id)}
+        onLongPress={() => confirmDelete(item)}
+        delayLongPress={350}
+        disabled={isDeleting}
+      >
+        <Text style={[styles.recentItemText, { color: colors.text }]} numberOfLines={1}>{item.title}</Text>
+        {isDeleting && <ActivityIndicator size="small" color={colors.textSecondary} />}
+      </TouchableOpacity>
+    );
+  };
+
+  const avatarUri = !avatarFailed ? user?.profileImageUrl || user?.avatar || '' : '';
+
+  const menuItem = (icon: React.ReactNode, label: string, onPress?: () => void) => (
+    <TouchableOpacity
+      style={styles.menuItem}
+      onPress={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onPress?.();
+      }}
+    >
+      {icon}
+      <Text style={[styles.menuItemText, { color: colors.text }]}>{label}</Text>
     </TouchableOpacity>
   );
 
@@ -114,18 +213,20 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
         <Animated.View style={[styles.drawerOverlay, { opacity: overlayOpacity }]} />
       </TouchableWithoutFeedback>
 
-      <Animated.View style={[styles.sheetBackground, { transform: [{ translateY: sheetTranslateY }] }]} />
+      <Animated.View
+        style={[styles.sheetBackground, { backgroundColor: colors.background, transform: [{ translateY: sheetTranslateY }] }]}
+      />
 
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
         <Animated.FlatList
           ref={flatListRef}
           data={conversations}
-          keyExtractor={(item, index) => item._id + '-' + index}
+          keyExtractor={(item: ConversationSummary) => item._id}
           renderItem={renderRecentItem}
           showsVerticalScrollIndicator={false}
           bounces={true}
           onEndReached={() => {
-            if (hasNextPage && !isFetchingNextPage) {
+            if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) {
               fetchNextPage();
             }
           }}
@@ -136,10 +237,23 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
           )}
           scrollEventThrottle={16}
           onScrollEndDrag={(e) => {
+            // Pulling the sheet down past the top dismisses it (iOS overscroll)
             if (e.nativeEvent.contentOffset.y < -60) {
               onClose();
             }
           }}
+          // On iOS the same pull-down gesture closes the sheet, so pull-to-refresh is Android only;
+          // the list also refreshes every time the drawer opens
+          refreshControl={
+            Platform.OS === 'android' ? (
+              <RefreshControl
+                refreshing={isManualRefresh}
+                onRefresh={handleManualRefresh}
+                colors={[colors.text]}
+                progressViewOffset={MID_Y}
+              />
+            ) : undefined
+          }
           contentContainerStyle={{ paddingBottom: 100 }}
           ListHeaderComponent={
             <View>
@@ -148,71 +262,51 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
               </TouchableWithoutFeedback>
 
               <View style={styles.dragHandleContainer}>
-                <View style={styles.dragHandle} />
+                <View style={[styles.dragHandle, { backgroundColor: colors.border }]} />
               </View>
 
               <View style={styles.header}>
-                <Text style={styles.title}>Tailo</Text>
-                <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                  <X size={20} color="#000" strokeWidth={2} />
+                <Text style={[styles.title, { color: colors.text }]}>Tailo</Text>
+                <TouchableOpacity onPress={onClose} style={[styles.closeBtn, { backgroundColor: colors.surface }]}>
+                  <X size={20} color={colors.text} strokeWidth={2} />
                 </TouchableOpacity>
               </View>
 
-              <TouchableOpacity style={styles.newChatPill} onPress={onNewChat}>
-                <SquarePen size={20} color="#111" strokeWidth={1.5} />
-                <Text style={styles.newChatText}>New chat</Text>
+              <TouchableOpacity style={[styles.newChatPill, { backgroundColor: colors.surface }]} onPress={onNewChat}>
+                <SquarePen size={20} color={colors.text} strokeWidth={1.5} />
+                <Text style={[styles.newChatText, { color: colors.text }]}>New chat</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.menuItem}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  onClose();
-                  router.push('/search-chats');
-                }}
-              >
-                <Search size={22} color="#111" strokeWidth={1.5} />
-                <Text style={styles.menuItemText}>Search chats</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.menuItem}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  onClose();
-                  // Skin Tone could use image picker or custom screen, for now just log
-                  console.log("Skin Tone Analysis Triggered");
-                }}
-              >
-                <Camera size={22} color="#111" strokeWidth={1.5} />
-                <Text style={styles.menuItemText}>Skin Tone Analysis</Text>
-              </TouchableOpacity>
+              {menuItem(<Search size={22} color={colors.text} strokeWidth={1.5} />, 'Search chats', () => {
+                onClose();
+                router.push('/search-chats');
+              })}
 
-              <TouchableOpacity
-                style={styles.menuItem}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  onClose();
-                  router.push({
-                    pathname: '/measurement-camera',
-                    params: { conversationId: activeConversationId || '' }
-                  });
-                }}
-              >
-                <Ruler size={22} color="#111" strokeWidth={1.5} />
-                <Text style={styles.menuItemText}>Measurement</Text>
-              </TouchableOpacity>
+              {menuItem(<Camera size={22} color={colors.text} strokeWidth={1.5} />, 'Skin Tone Analysis', () => {
+                onClose();
+                onSkinToneAnalysis();
+              })}
 
-              <TouchableOpacity style={styles.menuItem}>
-                <Sparkles size={22} color="#111" strokeWidth={1.5} />
-                <Text style={styles.menuItemText}>Virtual Try on</Text>
-              </TouchableOpacity>
+              {menuItem(<Ruler size={22} color={colors.text} strokeWidth={1.5} />, 'Measurement', () => {
+                onClose();
+                router.push({
+                  pathname: '/measurement-camera',
+                  params: { conversationId: activeConversationId || '' },
+                });
+              })}
 
-              <Text style={styles.sectionTitle}>Recent</Text>
+              {menuItem(<Sparkles size={22} color={colors.text} strokeWidth={1.5} />, 'Virtual Try on', () => {
+                // Try-on starts from a product page, so take the user to the shop
+                onClose();
+                router.navigate('/');
+              })}
+
+              <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Recent</Text>
               {isLoading && (
                 <View style={styles.skeletonContainer}>
-                  <View style={styles.skeletonBar} />
-                  <View style={[styles.skeletonBar, { width: '80%' }]} />
-                  <View style={[styles.skeletonBar, { width: '90%' }]} />
+                  <View style={[styles.skeletonBar, { backgroundColor: colors.skeleton }]} />
+                  <View style={[styles.skeletonBar, { width: '80%', backgroundColor: colors.skeleton }]} />
+                  <View style={[styles.skeletonBar, { width: '90%', backgroundColor: colors.skeleton }]} />
                 </View>
               )}
             </View>
@@ -220,31 +314,63 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
           ListFooterComponent={
             isFetchingNextPage ? (
               <View style={styles.skeletonContainer}>
-                <View style={[styles.skeletonBar, { width: '70%', height: 16 }]} />
-                <View style={[styles.skeletonBar, { width: '50%', height: 16 }]} />
+                <View style={[styles.skeletonBar, { width: '70%', height: 16, backgroundColor: colors.skeleton }]} />
+                <View style={[styles.skeletonBar, { width: '50%', height: 16, backgroundColor: colors.skeleton }]} />
+              </View>
+            ) : isFetchNextPageError ? (
+              <View style={styles.inlineError}>
+                <Text style={[styles.inlineErrorText, { color: colors.textSecondary }]}>Couldn't load more chats.</Text>
+                <TouchableOpacity onPress={() => fetchNextPage()}>
+                  <Text style={[styles.retryLink, { color: colors.text }]}>Retry</Text>
+                </TouchableOpacity>
               </View>
             ) : null
           }
           ListEmptyComponent={
-            !isLoading ? <Text style={styles.emptyText}>No recent chats</Text> : null
+            isLoading ? null : isError ? (
+              <View style={styles.inlineError}>
+                <Text style={[styles.inlineErrorText, { color: colors.textSecondary }]} numberOfLines={3}>
+                  {errorMessage || "Couldn't load your chats."}
+                </Text>
+                <TouchableOpacity onPress={() => refetch()}>
+                  <Text style={[styles.retryLink, { color: colors.text }]}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <Text style={[styles.emptyText, { color: colors.textTertiary }]}>No recent chats</Text>
+            )
           }
         />
 
-        <SafeAreaView style={styles.stickyFooterSafeArea} pointerEvents="box-none">
+        <SafeAreaView
+          style={[styles.stickyFooterSafeArea, { backgroundColor: colors.background, borderTopColor: colors.border }]}
+          pointerEvents="box-none"
+        >
           <View style={styles.footer}>
             <View style={styles.userRow}>
-              {user?.profilePicture ? (
-                <Image source={{ uri: user.profilePicture }} style={styles.avatar} />
+              {avatarUri ? (
+                <Image source={{ uri: avatarUri }} style={styles.avatar} onError={() => setAvatarFailed(true)} />
               ) : (
-                <View style={styles.avatarPlaceholder} />
+                <View style={[styles.avatarPlaceholder, { backgroundColor: colors.text }]}>
+                  <Text style={[styles.avatarInitials, { color: colors.background }]}>{getInitials(user?.name)}</Text>
+                </View>
               )}
               <View style={styles.userInfo}>
-                <Text style={styles.userName}>{user?.name || 'User'}</Text>
-                <Text style={styles.userSub}>Pro</Text>
+                <Text style={[styles.userName, { color: colors.text }]} numberOfLines={1}>{user?.name || 'Account'}</Text>
+                {!!user?.email && (
+                  <Text style={[styles.userSub, { color: colors.textSecondary }]} numberOfLines={1}>{user.email}</Text>
+                )}
               </View>
             </View>
-            <TouchableOpacity>
-              <Settings size={24} color="#111" strokeWidth={1.5} />
+            <TouchableOpacity
+              onPress={() => {
+                onClose();
+                router.push('/profile');
+              }}
+              hitSlop={10}
+              accessibilityLabel="Account settings"
+            >
+              <Settings size={24} color={colors.text} strokeWidth={1.5} />
             </TouchableOpacity>
           </View>
         </SafeAreaView>
@@ -255,7 +381,7 @@ const ChatDrawer = ({ isOpen, onClose, onNewChat, onSelectConversation, user, ac
 
 const styles = StyleSheet.create({
   drawerOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
   sheetBackground: {
@@ -264,7 +390,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: height * 2,
-    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     shadowColor: '#000',
@@ -282,16 +407,13 @@ const styles = StyleSheet.create({
     width: 40,
     height: 5,
     borderRadius: 3,
-    backgroundColor: '#E0E0E0',
   },
   stickyFooterSafeArea: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F0F0F0',
   },
   header: {
     flexDirection: 'row',
@@ -303,20 +425,17 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: '500',
-    color: '#000',
   },
   closeBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#F5F5F5',
     alignItems: 'center',
     justifyContent: 'center',
   },
   newChatPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0F0F0',
     borderRadius: 24,
     paddingVertical: 14,
     paddingHorizontal: 20,
@@ -325,7 +444,6 @@ const styles = StyleSheet.create({
   },
   newChatText: {
     fontSize: 16,
-    color: '#000',
     marginLeft: 16,
     fontWeight: '400',
   },
@@ -337,26 +455,28 @@ const styles = StyleSheet.create({
   },
   menuItemText: {
     fontSize: 16,
-    color: '#111',
     marginLeft: 16,
     fontWeight: '400',
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '500',
-    color: '#777',
     paddingHorizontal: 20,
     marginTop: 16,
     marginBottom: 8,
   },
   recentItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingVertical: 14,
     paddingHorizontal: 20,
   },
   recentItemText: {
+    flex: 1,
     fontSize: 16,
-    color: '#111',
     fontWeight: '400',
+    marginRight: 8,
   },
   skeletonContainer: {
     paddingHorizontal: 20,
@@ -364,15 +484,30 @@ const styles = StyleSheet.create({
   },
   skeletonBar: {
     height: 20,
-    backgroundColor: '#EAEAEA',
     borderRadius: 4,
     marginBottom: 16,
   },
   emptyText: {
     fontSize: 15,
-    color: '#999',
     paddingHorizontal: 20,
     paddingVertical: 10,
+  },
+  inlineError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  inlineErrorText: {
+    flex: 1,
+    fontSize: 14,
+    marginRight: 12,
+  },
+  retryLink: {
+    fontSize: 15,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
   },
   footer: {
     flexDirection: 'row',
@@ -382,8 +517,10 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
   },
   userRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    marginRight: 12,
   },
   avatar: {
     width: 40,
@@ -394,20 +531,24 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#D0D0D0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitials: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   userInfo: {
+    flex: 1,
     marginLeft: 12,
   },
   userName: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#000',
   },
   userSub: {
     fontSize: 13,
-    color: '#777',
-  }
+  },
 });
 
 export default memo(ChatDrawer);

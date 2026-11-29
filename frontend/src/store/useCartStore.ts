@@ -1,120 +1,111 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ICartItem } from '../types/product.types';
+import { ICart, ICartItem } from '../types/product.types';
 import { cartService } from '../api/services/cart.service';
+import { getErrorMessage } from '../utils/errorHandler';
+
+export const cartLineKey = (item: Pick<ICartItem, 'productId' | 'size'>) => `${item.productId}-${item.size}`;
 
 interface CartState {
   items: ICartItem[];
-  addToCart: (item: ICartItem) => void;
-  removeFromCart: (productId: string) => void;
-  incrementQuantity: (productId: string) => void;
-  decrementQuantity: (productId: string) => void;
-  clearCart: () => void;
-  getTotalAmount: () => number;
+  itemCount: number;
+  subtotal: number;
+  /** True until the first fetch finishes */
+  isLoading: boolean;
+  error: string | null;
+  /** Lines with a request in flight, keyed by cartLineKey */
+  pending: Record<string, boolean>;
+
   fetchCart: () => Promise<void>;
+  /** Throws with a user-facing message (e.g. out of stock) */
+  addToCart: (productId: string, size: string, quantity?: number) => Promise<void>;
+  setQuantity: (item: ICartItem, quantity: number) => Promise<void>;
+  removeFromCart: (item: ICartItem) => Promise<void>;
+  clearCart: () => Promise<void>;
+  /** Called after checkout: the server already emptied the cart */
+  markCheckedOut: () => void;
+  /** Wipes local state on logout */
+  reset: () => void;
 }
 
-export const useCartStore = create<CartState>()(
-  persist(
-    (set, get) => ({
-      items: [],
-      
-      addToCart: (item) => {
-        set((state) => {
-          const itemSize = item.size || 'M';
-          const id = item.id || `${item.productId}-${itemSize}`;
-          const index = state.items.findIndex((x) => {
-            const xSize = x.size || 'M';
-            return (x.id === id) || (x.productId === item.productId && xSize === itemSize);
-          });
-          
-          let newItems = [...state.items];
-          if (index >= 0) {
-            newItems[index] = { ...newItems[index], quantity: newItems[index].quantity + item.quantity };
-          } else {
-            newItems = [...newItems, { ...item, id, size: itemSize }];
-          }
-          return { items: newItems };
-        });
-        cartService.addToCart(item).catch(console.error);
-      },
-      
-      removeFromCart: (id) => {
-        const item = get().items.find((x) => x.id === id || x.productId === id);
-        set((state) => ({
-          items: state.items.filter((x) => x.id !== id && x.productId !== id),
-        }));
-        if (item) {
-          cartService.removeFromCart(item.productId, item.size || 'M').catch(console.error);
-        }
-      },
-      
-      incrementQuantity: (id) => {
-        const item = get().items.find((x) => x.id === id || x.productId === id);
-        set((state) => {
-          const index = state.items.findIndex((x) => x.id === id || x.productId === id);
-          if (index >= 0) {
-            const newItems = [...state.items];
-            newItems[index] = { ...newItems[index], quantity: newItems[index].quantity + 1 };
-            return { items: newItems };
-          }
-          return state;
-        });
-        if (item) {
-          cartService.updateQuantity(item.productId, item.size || 'M', item.quantity + 1).catch(console.error);
-        }
-      },
+const EMPTY_CART = { items: [] as ICartItem[], itemCount: 0, subtotal: 0 };
 
-      decrementQuantity: (id) => {
-        const item = get().items.find((x) => x.id === id || x.productId === id);
-        set((state) => {
-          const index = state.items.findIndex((x) => x.id === id || x.productId === id);
-          if (index >= 0) {
-            const newItems = [...state.items];
-            if (newItems[index].quantity > 1) {
-              newItems[index] = { ...newItems[index], quantity: newItems[index].quantity - 1 };
-              return { items: newItems };
-            }
-          }
-          return state;
-        });
-        if (item && item.quantity > 1) {
-          cartService.updateQuantity(item.productId, item.size || 'M', item.quantity - 1).catch(console.error);
-        }
-      },
+const applyCart = (cart: ICart) => ({
+  items: cart.items,
+  itemCount: cart.itemCount,
+  subtotal: cart.subtotal,
+  error: null,
+});
 
-      
-      clearCart: () => {
-        set({ items: [] });
-        cartService.clearCart().catch(console.error);
-      },
-      
-      getTotalAmount: () => {
-        return get().items.reduce((total, item) => total + item.price * item.quantity, 0);
-      },
-
-      fetchCart: async () => {
-        try {
-          const data = await cartService.getCart();
-          // Ensure backward compatibility with id property
-          const mappedItems = data.items.map((i: any) => ({
-            ...i,
-            id: `${i.productId}-${i.size || 'M'}`
-          }));
-          set({ items: mappedItems });
-        } catch (error: any) {
-          if (error?.response?.status === 401) {
-            console.warn("Auth expired while fetching cart. Please log in again.");
-          } else {
-            console.error("Error fetching cart from backend:", error?.message || error);
-          }
-        }
-      },
-    }),
-    {
-      name: 'cart-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+export const useCartStore = create<CartState>()((set, get) => {
+  const withPending = async (item: ICartItem, request: () => Promise<ICart>) => {
+    const key = cartLineKey(item);
+    set((state) => ({ pending: { ...state.pending, [key]: true } }));
+    try {
+      set(applyCart(await request()));
+    } catch (error) {
+      const message = getErrorMessage(error);
+      set({ error: message });
+      throw new Error(message);
+    } finally {
+      set((state) => {
+        const { [key]: _done, ...rest } = state.pending;
+        return { pending: rest };
+      });
     }
-  )
-);
+  };
+
+  return {
+    ...EMPTY_CART,
+    isLoading: true,
+    error: null,
+    pending: {},
+
+    fetchCart: async () => {
+      try {
+        set(applyCart(await cartService.getCart()));
+      } catch (error) {
+        set({ error: getErrorMessage(error) });
+      } finally {
+        set({ isLoading: false });
+      }
+    },
+
+    addToCart: async (productId, size, quantity = 1) => {
+      try {
+        set(applyCart(await cartService.addToCart(productId, size, quantity)));
+      } catch (error) {
+        throw new Error(getErrorMessage(error));
+      }
+    },
+
+    setQuantity: async (item, quantity) => {
+      if (quantity === item.quantity) return;
+      // Show the new quantity right away; the server response (or a refetch on failure) corrects it
+      set((state) => ({
+        items: state.items.map((line) => (cartLineKey(line) === cartLineKey(item) ? { ...line, quantity } : line)),
+      }));
+      try {
+        await withPending(item, () => cartService.updateQuantity(item.productId, item.size, quantity));
+      } catch (error) {
+        await get().fetchCart();
+        throw error;
+      }
+    },
+
+    removeFromCart: async (item) => {
+      await withPending(item, () => cartService.removeFromCart(item.productId, item.size));
+    },
+
+    clearCart: async () => {
+      try {
+        set(applyCart(await cartService.clearCart()));
+      } catch (error) {
+        throw new Error(getErrorMessage(error));
+      }
+    },
+
+    markCheckedOut: () => set({ ...EMPTY_CART, error: null }),
+
+    reset: () => set({ ...EMPTY_CART, isLoading: true, error: null, pending: {} }),
+  };
+});

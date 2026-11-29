@@ -4,15 +4,9 @@ import { protect } from '../../middleware/auth.middleware';
 import { validate } from '../../middleware/validation.middleware';
 import { updateProfileSchema, changePasswordSchema } from './user.validation';
 
-export const userRouter = Router();
-import multer from 'multer';
+import { imageUpload } from '../../middleware/upload.middleware';
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 10 * 1024 * 1024, // 10MB
-  },
-});
+export const userRouter = Router();
 
 // Apply auth guard to all user pathways
 userRouter.use(protect);
@@ -24,7 +18,7 @@ userRouter.get('/me', userController.getCurrentUser);
 userRouter.patch('/profile', validate(updateProfileSchema), userController.updateProfile);
 
 // Upload profile image
-userRouter.post('/profile-image', upload.single('image'), userController.uploadProfileImage);
+userRouter.post('/profile-image', imageUpload.single('image'), userController.uploadProfileImage);
 
 // Change user password
 userRouter.post('/change-password', validate(changePasswordSchema), userController.changePassword);

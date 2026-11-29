@@ -120,7 +120,7 @@ export const TryOnButton: React.FC<TryOnButtonProps> = ({
               colors={aiGradient}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFillObject}
+              style={StyleSheet.absoluteFill}
             />
             <View
               style={[
@@ -162,12 +162,12 @@ export const TryOnButton: React.FC<TryOnButtonProps> = ({
               },
             ]}
           >
-            <Animated.View style={[StyleSheet.absoluteFillObject, { opacity: auroraOpacityAnim, borderRadius: 20, overflow: 'hidden' }]}>
+            <Animated.View style={[StyleSheet.absoluteFill, { opacity: auroraOpacityAnim, borderRadius: 20, overflow: 'hidden' }]}>
               <LinearGradient
                 colors={aiGradient}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
-                style={StyleSheet.absoluteFillObject}
+                style={StyleSheet.absoluteFill}
               />
             </Animated.View>
             <View style={styles.pillContent}>
@@ -259,12 +259,12 @@ const styles = StyleSheet.create({
     width: '100%', height: 52, borderRadius: 26, padding: 2, position: 'relative',
     shadowColor: '#8A2BE2', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.35, shadowRadius: 10, elevation: 6,
   },
-  largeGradientBackground: { ...StyleSheet.absoluteFillObject, borderRadius: 26 },
+  largeGradientBackground: { ...StyleSheet.absoluteFill, borderRadius: 26 },
   largeInner: { width: '100%', height: '100%', borderRadius: 24, justifyContent: 'center', alignItems: 'center' },
   contentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   iconMargin: { marginRight: 8 },
   badgeWrapper: { borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginRight: 8, overflow: 'hidden' },
-  badgeGradient: { ...StyleSheet.absoluteFillObject },
+  badgeGradient: { ...StyleSheet.absoluteFill },
   badgeText: { color: '#FFFFFF', fontSize: 9, fontFamily: 'Mona-Sans', fontWeight: 'bold' },
   buttonText: { fontSize: 15, fontWeight: '700', letterSpacing: 0.3 },
   sparkleIcon: { marginLeft: 6 },

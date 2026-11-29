@@ -2,35 +2,40 @@ import { create } from 'zustand';
 import { IWishlistItem } from '../types/product.types';
 import wishlistService from '../api/services/wishlist.service';
 import { logger } from '../utils/logger';
+import { getErrorMessage } from '../utils/errorHandler';
 
 interface FavoritesState {
   items: IWishlistItem[];
   isLoading: boolean;
+  error: string | null;
 
   /** Fetch wishlist from backend (call after login) */
   fetchWishlist: () => Promise<void>;
 
-  /** Toggle product in wishlist via backend API */
-  toggleWishlist: (item: IWishlistItem) => void;
+  /** Toggle product in wishlist via backend API. Throws a user-facing message on failure. */
+  toggleWishlist: (item: Pick<IWishlistItem, 'productId' | 'name' | 'price' | 'thumbnail'> & Partial<IWishlistItem>) => Promise<void>;
 
   /** Check if product is in wishlist */
   isInWishlist: (productId: string) => boolean;
 
-  /** Clear wishlist */
-  clearWishlist: () => void;
+  /** Wipes local state on logout */
+  reset: () => void;
 }
 
 export const useFavoritesStore = create<FavoritesState>()((set, get) => ({
   items: [],
   isLoading: false,
+  error: null,
 
   fetchWishlist: async () => {
     try {
-      set({ isLoading: true });
+      set({ isLoading: true, error: null });
       const response = await wishlistService.getWishlist();
-      set({ items: response.data || [], isLoading: false });
+      set({ items: response.data || [] });
     } catch (error) {
       logger.error('[FavoritesStore] Failed to fetch wishlist:', error);
+      set({ error: getErrorMessage(error) });
+    } finally {
       set({ isLoading: false });
     }
   },
@@ -40,25 +45,20 @@ export const useFavoritesStore = create<FavoritesState>()((set, get) => ({
     const currentItems = get().items;
     const exists = currentItems.some((x) => x.productId === item.productId);
 
-    if (exists) {
-      set({ items: currentItems.filter((x) => x.productId !== item.productId) });
-    } else {
-      set({ items: [...currentItems, item] });
-    }
+    set({
+      items: exists
+        ? currentItems.filter((x) => x.productId !== item.productId)
+        : [...currentItems, { addedAt: new Date().toISOString(), ...item }],
+    });
 
     try {
-      const response = await wishlistService.toggleItem({
-        productId: item.productId,
-        name: item.name,
-        price: item.price,
-        thumbnail: item.thumbnail,
-      });
-      // Sync with server response
+      const response = await wishlistService.toggleItem(item.productId);
+      // Sync with server response (it includes live price, rating and slug)
       set({ items: response.data.items || [] });
     } catch (error) {
-      // Revert on failure
       logger.error('[FavoritesStore] Toggle failed, reverting:', error);
       set({ items: currentItems });
+      throw new Error(getErrorMessage(error));
     }
   },
 
@@ -66,6 +66,5 @@ export const useFavoritesStore = create<FavoritesState>()((set, get) => ({
     return get().items.some((item) => item.productId === productId);
   },
 
-  clearWishlist: () => set({ items: [] }),
+  reset: () => set({ items: [], isLoading: false, error: null }),
 }));
-

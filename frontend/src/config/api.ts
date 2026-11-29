@@ -46,3 +46,20 @@ export function getApiBaseUrl(): string {
 }
 
 export const API_BASE_URL = getApiBaseUrl();
+
+/**
+ * Base URL of the Python measurement/avatar service (aiMeasurementSystem).
+ * Priority: EXPO_PUBLIC_MEASUREMENT_API_URL → auto-detected dev host on port 8001.
+ */
+export function getMeasurementApiUrl(): string {
+  const fromEnv = process.env.EXPO_PUBLIC_MEASUREMENT_API_URL?.trim();
+  if (fromEnv) {
+    return fromEnv.replace(/\/$/, '');
+  }
+  return `http://${getDevMachineHost()}:8001/api/v1`;
+}
+
+export const MEASUREMENT_API_URL = getMeasurementApiUrl();
+
+/** Support contact shown on the Help screen; the contact option is hidden when unset */
+export const SUPPORT_EMAIL = process.env.EXPO_PUBLIC_SUPPORT_EMAIL?.trim() || '';

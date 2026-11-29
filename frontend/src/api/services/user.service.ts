@@ -6,6 +6,7 @@ import {
   IUserProfile 
 } from '../../types/user.types';
 import { ApiResponse } from '../../types/api.types';
+import { appendImage, prepareImage, uploadMultipart } from '../upload';
 
 export const userService = {
   async getProfile(accessToken?: string): Promise<ApiResponse<IUserProfile>> {
@@ -31,23 +32,8 @@ export const userService = {
 
   async uploadProfileImage(imageUri: string): Promise<ApiResponse<{ profileImageUrl: string }>> {
     const formData = new FormData();
-    const filename = imageUri.split('/').pop() || 'profile-image.jpg';
-    const match = /\.(\w+)$/.exec(filename);
-    const type = match ? `image/${match[1]}` : `image/jpeg`;
-
-    // @ts-ignore
-    formData.append('image', {
-      uri: imageUri,
-      name: filename,
-      type: type,
-    });
-
-    const response = await client.post(ENDPOINTS.USER.PROFILE_IMAGE, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
-    return response.data;
+    appendImage(formData, 'image', await prepareImage(imageUri, 720));
+    return uploadMultipart<{ profileImageUrl: string }>(ENDPOINTS.USER.PROFILE_IMAGE, formData);
   },
 };
 

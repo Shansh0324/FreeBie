@@ -1,9 +1,11 @@
 export interface IProductComment {
   commentId: string;
+  userId?: string;
   username: string;
   rating: number;
   comment: string;
   likes: number;
+  verifiedPurchase?: boolean;
   createdAt: string;
 }
 
@@ -27,6 +29,7 @@ export interface IProductAPI {
   totalReviews: number;
   comments: IProductComment[];
   stock: number;
+  sizes: string[];
   views: number;
   wishlistCount: number;
   trendingScore: number;
@@ -72,6 +75,21 @@ export interface IProduct {
   updatedAt: string;
 }
 
+/** Colour as returned by GET /products/colors */
+export interface IProductColor {
+  name: string;
+  productCount: number;
+}
+
+/** Category as returned by GET /products/categories */
+export interface IProductCategory {
+  id: string;
+  name: string;
+  slug: string;
+  image: string;
+  productCount: number;
+}
+
 export interface ICategory {
   id: string;
   name: string;
@@ -96,22 +114,36 @@ export interface IReview {
   createdAt: string;
 }
 
+/** A cart line as returned by the server (price, name and stock come from the catalogue) */
 export interface ICartItem {
-  id?: string;
   productId: string;
+  slug: string;
   name: string;
   price: number;
   quantity: number;
   thumbnail: string;
+  size: string;
+  /** Most of this item the user can have in the cart (stock and per-item limit) */
   maxQuantity: number;
-  size?: string;
+  inStock: boolean;
+  addedAt?: string;
+}
+
+export interface ICart {
+  items: ICartItem[];
+  itemCount: number;
+  subtotal: number;
 }
 
 export interface IWishlistItem {
   productId: string;
+  slug?: string;
   name: string;
   price: number;
   thumbnail: string;
+  rating?: number;
+  totalReviews?: number;
+  inStock?: boolean;
   addedAt: string;
 }
 

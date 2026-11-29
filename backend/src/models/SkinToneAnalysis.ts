@@ -11,6 +11,7 @@ export interface ISkinToneAnalysis extends Document {
   dominantColors?: any[];
   metrics?: any;
   status: 'pending' | 'processing' | 'completed' | 'failed';
+  failure_reason?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -19,7 +20,8 @@ const skinToneAnalysisSchema = new Schema(
   {
     user_id: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     conversation_id: { type: Schema.Types.ObjectId, ref: 'ChatConversation', required: true },
-    modelVersion: { type: String, default: 'skin-tone-v1.0' },
+    // v1.0 results were produced by a broken fallback and always read "Very Fair / Warm / Spring"
+    modelVersion: { type: String, default: 'skin-tone-v1.1' },
     skinTone: { type: String },
     undertone: { type: String },
     season: { type: String },
@@ -27,6 +29,8 @@ const skinToneAnalysisSchema = new Schema(
     dominantColors: [{ type: Schema.Types.Mixed }],
     metrics: { type: Schema.Types.Mixed },
     status: { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'pending' },
+    // User-facing reason when the photo itself was rejected (e.g. no face, too dark)
+    failure_reason: { type: String },
   },
   { timestamps: true }
 );

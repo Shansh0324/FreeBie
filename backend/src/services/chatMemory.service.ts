@@ -1,23 +1,25 @@
 import { ChatMessage } from '../models/ChatMessage';
 import { ChatConversation } from '../models/ChatConversation';
 
+// Older messages are dropped from the model context so long chats stay within token limits
+const HISTORY_MESSAGE_LIMIT = 30;
+const TITLE_MAX_LENGTH = 48;
+
 /**
- * Service to handle memory, context extraction, and auto-titling for conversations.
+ * Conversation history loading and auto-titling.
  */
 export class ChatMemoryService {
   /**
-   * Generates a title for a new conversation based on the first user message.
-   * This would typically call an LLM with a specific prompt, but for simplicity
-   * we can use a mock or a direct quick prompt.
+   * Titles a new conversation from its first user message (first words, trimmed to fit the drawer).
    */
   static async generateConversationTitle(conversationId: string, firstMessage: string): Promise<string> {
     try {
-      // In a real production scenario, call a fast, cheap LLM model here (e.g. Gemini Flash)
-      // For now, we simulate title generation by extracting keywords or truncating
-      const generatedTitle = firstMessage.split(' ').slice(0, 5).join(' ') + '...';
-      
-      await ChatConversation.findByIdAndUpdate(conversationId, { title: generatedTitle });
-      return generatedTitle;
+      const cleaned = (firstMessage || '').replace(/\s+/g, ' ').trim();
+      if (!cleaned) return 'New Conversation';
+
+      const title = cleaned.length > TITLE_MAX_LENGTH ? `${cleaned.slice(0, TITLE_MAX_LENGTH).replace(/\s+\S*$/, '')}...` : cleaned;
+      await ChatConversation.findByIdAndUpdate(conversationId, { title });
+      return title;
     } catch (error) {
       console.error('Failed to generate conversation title:', error);
       return 'New Conversation';
@@ -25,20 +27,23 @@ export class ChatMemoryService {
   }
 
   /**
-   * Loads the full conversation history from the database to be fed into the LLM.
+   * Loads the most recent conversation history, formatted for the LLM with alternating roles.
    */
   static async loadConversationHistory(conversationId: string) {
-    const messages = await ChatMessage.find({ conversation_id: conversationId }).sort({ createdAt: 1 });
-    
-    // Format for Gemini/Mistral context and ensure alternating roles
-    const formatted: { role: 'user' | 'model', parts: { text: string }[] }[] = [];
+    const recent = await ChatMessage.find({ conversation_id: conversationId })
+      .sort({ createdAt: -1 })
+      .limit(HISTORY_MESSAGE_LIMIT)
+      .lean();
+    const messages = recent.reverse();
+
+    const formatted: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
     for (const msg of messages) {
       const role = msg.role === 'user' ? 'user' : 'model';
       const content = msg.content || ' '; // Fallback to avoid empty content
-      
+
       if (formatted.length === 0) {
         if (role === 'model') {
-          // Gemini requires the first message to be user, so if it's model, we insert a dummy user message
+          // Gemini requires the first message to be user, so if it's model, we insert a placeholder user message
           formatted.push({ role: 'user', parts: [{ text: 'Hello' }] });
         }
         formatted.push({ role, parts: [{ text: content }] });
@@ -52,17 +57,7 @@ export class ChatMemoryService {
         }
       }
     }
-    
-    return formatted;
-  }
 
-  /**
-   * Extracts context and preferences (Occasion, Budget, Style) from the conversation.
-   * In the future, this will run async to update User Profile preferences.
-   */
-  static async extractContextAndPreferences(userId: string, conversationId: string) {
-    // TODO: Connect to LLM to run extraction prompt over the recent messages
-    // Update User Profile or create a Context record
-    console.log(`Extracting context for user ${userId} on conversation ${conversationId}`);
+    return formatted;
   }
 }

@@ -25,19 +25,19 @@ export interface IMeasurementProfile {
     leg_length?: number;
     inseam?: number;
   };
-  recommended_sizes: {
-    shirt_size?: string;
-    trouser_size?: string;
-    blazer_size?: string;
-  };
+  /** Size per garment type from the measurement service, e.g. { shirt: 'M', t_shirt: 'L', jeans: '32' } */
+  recommended_sizes: Record<string, string>;
   body_type?: string;
   confidence?: number;
+  /** Height the scan was calibrated with (cm); needed to regenerate the avatar later */
+  height_cm?: number;
 }
 
 export interface IAvatarProfile {
   avatar_id: string;
   avatar_url: string;
   version: number;
+  body_type?: string;
   generated_at: Date;
 }
 
@@ -85,24 +85,22 @@ const MeasurementSchema = new Schema<IMeasurementProfile>({
     leg_length: { type: Number },
     inseam: { type: Number },
   },
-  recommended_sizes: {
-    shirt_size: { type: String },
-    trouser_size: { type: String },
-    blazer_size: { type: String },
-  },
+  recommended_sizes: { type: Map, of: String, default: {} },
   body_type: { type: String },
-  confidence: { type: Number }
+  confidence: { type: Number },
+  height_cm: { type: Number }
 }, { _id: false });
 
 const AvatarProfileSchema = new Schema<IAvatarProfile>({
   avatar_id: { type: String },
   avatar_url: { type: String },
   version: { type: Number },
+  body_type: { type: String },
   generated_at: { type: Date }
 }, { _id: false });
 
 const UserProfileSchema = new Schema<IUserProfile>({
-  user_id: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+  user_id: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
   skin_tone_profile: { type: SkinToneSchema, default: null },
   measurement_profile: { type: MeasurementSchema, default: null },
   avatar_profile: { type: AvatarProfileSchema, default: null },

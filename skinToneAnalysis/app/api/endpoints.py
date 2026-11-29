@@ -35,6 +35,7 @@ async def analyze_skin_tone(file: UploadFile = File(...)):
 
     except ValueError as ve:
         log.warning(f"Validation/Processing Error: {ve}")
+        print(f"[SkinTone] REJECTED  {ve}", flush=True)
         raise HTTPException(status_code=422, detail=str(ve))
     except Exception as e:
         log.error(f"Internal Server Error: {e}", exc_info=True)

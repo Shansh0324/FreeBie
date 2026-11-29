@@ -28,6 +28,8 @@ function RootLayoutNav() {
     Inter_700Bold,
     Inter_800ExtraBold,
     Inter_900Black,
+    // Used by many screens as fontFamily: 'Mona-Sans'
+    'Mona-Sans': require('../assets/fonts/MonaSans-Regular.ttf'),
   });
 
   useEffect(() => {

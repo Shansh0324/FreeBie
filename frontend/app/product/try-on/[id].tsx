@@ -19,6 +19,7 @@ import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import ImageViewing from 'react-native-image-viewing';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -31,7 +32,27 @@ import { Header } from '../../../src/components/shared/Header';
 import useAuth from '../../../src/hooks/useAuth';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const CARD_SIZE = (SCREEN_WIDTH - 48 - 16) / 2;
+const PHOTO_FRAME_WIDTH = Math.min(SCREEN_WIDTH * 0.75, 340);
+
+const POLL_INTERVAL_MS = 3000;
+const MAX_WAIT_MS = 12 * 60 * 1000;
+const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+
+// Try-on jobs keep running on the server when the user leaves this screen. Remembering them
+// per product lets the screen pick the wait back up instead of starting a new generation.
+const activeTryOnJobs = new Map<string, string>();
+
+class TryOnFailedError extends Error {}
+
+const TRY_ON_LOADING_STEPS = [
+  'Measuring the details...',
+  'Finding your perfect fit...',
+  'Matching the colors to you...',
+  'Draping it just right...',
+  'Adding the finishing touches...',
+  "You're going to look great...",
+  'Almost ready, hang tight...',
+];
 
 export default function TryOnScreen() {
   const router = useRouter();
@@ -55,6 +76,15 @@ export default function TryOnScreen() {
   const [isImageViewerVisible, setIsImageViewerVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showIntro, setShowIntro] = useState(true);
+  const [isOverlayMinimized, setIsOverlayMinimized] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const garmentUrl = initialGarmentUrl || product?.thumbnail || '';
 
@@ -173,35 +203,95 @@ export default function TryOnScreen() {
 
   const activeUserImage = userImage || user?.profileImageUrl;
 
+  /**
+   * Polls a try-on job until it finishes. Returns null if the screen is closed first;
+   * the job keeps running and is resumed when the user comes back to this product.
+   */
+  const waitForTryOn = async (jobId: string): Promise<string | null> => {
+    const startedAt = Date.now();
+    let consecutiveErrors = 0;
+
+    while (isMountedRef.current) {
+      if (Date.now() - startedAt > MAX_WAIT_MS) {
+        throw new TryOnFailedError('This is taking too long. Please try again in a few minutes.');
+      }
+
+      try {
+        const { data: job } = await aiService.getTryOnStatus(jobId);
+        consecutiveErrors = 0;
+
+        if (job.status === 'completed' && job.resultUrl) return job.resultUrl;
+        if (job.status === 'failed') {
+          throw new TryOnFailedError(job.error || 'Failed to generate try-on.');
+        }
+      } catch (error) {
+        if (error instanceof TryOnFailedError) throw error;
+        // A dropped status check is fine; the job is still running on the server
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_CONSECUTIVE_POLL_ERRORS) throw error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    }
+
+    return null;
+  };
+
+  const followTryOnJob = async (jobId: string) => {
+    setIsGenerating(true);
+    setIsOverlayMinimized(false);
+
+    try {
+      const resultUrl = await waitForTryOn(jobId);
+      if (!resultUrl) return;
+
+      activeTryOnJobs.delete(id!);
+      setResultImage(resultUrl);
+      // Invalidate history to make sure new try-on appears in History screen instantly
+      queryClient.invalidateQueries({ queryKey: ['tryOnHistory'] });
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error: any) {
+      console.error('[TryOnScreen] Generation failed:', error);
+      activeTryOnJobs.delete(id!);
+      if (isMountedRef.current) {
+        showToast(error?.message || 'Failed to generate try-on.');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsGenerating(false);
+      }
+    }
+  };
+
+  // Resume a try-on that was still running when the user last left this screen
+  useEffect(() => {
+    const pendingJobId = id ? activeTryOnJobs.get(id) : undefined;
+    if (pendingJobId) followTryOnJob(pendingJobId);
+  }, [id]);
+
   const handleGenerate = async () => {
     if (!activeUserImage || !id || !garmentUrl) return;
 
+    let jobId: string;
     try {
       setIsGenerating(true);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-      const response = await aiService.generateVirtualTryOn(
+      const response = await aiService.startVirtualTryOn(
         userImage, // Pass null if they are relying on profileImageUrl, backend will handle it
         product?.productId || id,
         garmentUrl
       );
-
-      if (response.success && response.data?.resultUrl) {
-        setResultImage(response.data.resultUrl);
-        // Invalidate history to make sure new try-on appears in History screen instantly
-        queryClient.invalidateQueries({ queryKey: ['tryOnHistory'] });
-        queryClient.invalidateQueries({ queryKey: ['history'] });
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } else {
-        showToast('Generation completed but returned invalid result.');
-      }
+      jobId = response.data.jobId;
+      activeTryOnJobs.set(id, jobId);
     } catch (error: any) {
-      console.error('[TryOnScreen] Generation failed:', error);
-      const apiMessage = error?.response?.data?.message || error?.message || 'Failed to generate try-on.';
-      showToast(apiMessage);
-    } finally {
+      console.error('[TryOnScreen] Could not start try-on:', error);
+      showToast(error?.message || 'Failed to start try-on.');
       setIsGenerating(false);
+      return;
     }
+
+    await followTryOnJob(jobId);
   };
 
   const handleSaveResult = async () => {
@@ -268,6 +358,8 @@ export default function TryOnScreen() {
   }
 
   const aiGradient = ['#8A2BE2', '#FF007F', '#00F0FF'] as const;
+  // Black on the light empty card (white only if the app is in dark mode)
+  const emptyIconColor = isDark ? '#FFFFFF' : '#000000';
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -283,61 +375,80 @@ export default function TryOnScreen() {
           <View style={[styles.introCard, { backgroundColor: isDark ? '#1C1C28' : '#F9F9FB', borderColor: colors.border }]}>
             <View style={[styles.introHeaderRow, { justifyContent: 'space-between' }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <View style={[styles.introIconGlow, { backgroundColor: '#000000' }]}>
-                  <Image source={require('../../../assets/vec.png')} style={{ width: 14, height: 14, tintColor: '#FFFFFF' }} contentFit="contain" />
+                <View style={[styles.introIconGlow, { backgroundColor: isDark ? '#FFFFFF' : '#000000' }]}>
+                  <Ionicons name="sparkles" size={14} color={isDark ? '#000000' : '#FFFFFF'} />
                 </View>
-                <Text style={[styles.introTitle, { color: colors.text }]}>Holographic Try-On</Text>
+                <Text style={[styles.introTitle, { color: colors.text }]}>Virtual Try-On</Text>
               </View>
               <Pressable onPress={() => setShowIntro(false)} hitSlop={10}>
                 <Ionicons name="close" size={20} color={colors.textSecondary} />
               </Pressable>
             </View>
             <Text style={[styles.introDesc, { color: colors.textSecondary }]}>
-              Upload a clear, front-facing selfie in good lighting. Our neural fitting engine will instantly drape the garment onto you.
+              Add a clear, front-facing photo in good light and we'll show you wearing this piece.
             </Text>
           </View>
         )}
 
         {!resultImage ? (
-          <Animated.View style={[styles.gridRow, { opacity: inputsOpacity }]}>
-            <View style={styles.cardWrapper}>
-              <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Selected Item</Text>
-              <View style={[styles.imageFrame, { borderColor: colors.border, backgroundColor: isDark ? '#1C1C28' : '#F1F1F5' }]}>
-                <Image source={garmentUrl} style={styles.frameImage} contentFit="cover" transition={300} />
-                <View style={styles.garmentBadge}>
-                  <Text style={styles.garmentBadgeText}>{product?.title || 'Garment'}</Text>
+          <Animated.View style={[styles.photoSection, { opacity: inputsOpacity }]}>
+            {activeUserImage ? (
+              <View style={[styles.photoFrame, styles.photoFrameShadow, { borderColor: '#FF007F', backgroundColor: isDark ? '#1C1C28' : '#F1F1F5' }]}>
+                <Image source={{ uri: activeUserImage }} style={styles.frameImage} contentFit="cover" transition={300} />
+                <LinearGradient
+                  colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.55)']}
+                  style={styles.photoBottomFade}
+                  pointerEvents="none"
+                />
+                <View style={styles.readyBadge}>
+                  <Ionicons name="checkmark-circle" size={14} color="#FFFFFF" />
+                  <Text style={styles.readyBadgeText}>Looking good</Text>
+                </View>
+                <Pressable onPress={handleReset} hitSlop={8} style={styles.clearImageButton}>
+                  <Ionicons name="close" size={16} color="#FFFFFF" />
+                </Pressable>
+                <View style={styles.photoActionsOverlay}>
+                  <Pressable onPress={() => pickImage(true)} style={styles.overlayIconButton}>
+                    <Ionicons name="camera" size={20} color="#FFFFFF" />
+                  </Pressable>
+                  <Pressable onPress={() => pickImage(false)} style={styles.overlayIconButton}>
+                    <Ionicons name="images" size={19} color="#FFFFFF" />
+                  </Pressable>
                 </View>
               </View>
-            </View>
+            ) : (
+              <View style={[styles.photoFrame, styles.photoFrameEmpty, { borderColor: isDark ? '#3A3A46' : '#D4D4D8', backgroundColor: isDark ? '#16161F' : '#FAFAFA' }]}>
+                <View style={[styles.avatarRingOuter, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.03)' }]}>
+                  <View style={[styles.avatarRingInner, { backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.05)' }]}>
+                    <Ionicons name="person" size={40} color={isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.25)'} />
+                  </View>
+                </View>
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>Add your photo</Text>
+                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>Upper body, facing the camera</Text>
 
-            <View style={styles.cardWrapper}>
-              <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Your Photo</Text>
-              {activeUserImage ? (
-                <View style={[styles.imageFrame, { borderColor: '#FF007F', backgroundColor: isDark ? '#1C1C28' : '#F1F1F5' }]}>
-                  <Image source={{ uri: activeUserImage }} style={styles.frameImage} contentFit="cover" transition={300} />
-                  <Pressable onPress={handleReset} style={styles.clearImageButton}>
-                    <Ionicons name="close" size={16} color="#FFFFFF" />
-                  </Pressable>
+                <View style={styles.photoActionsRow}>
+                  <View style={styles.iconButtonColumn}>
+                    <Pressable onPress={() => pickImage(true)} style={[styles.iconButton, styles.iconButtonOutline, { borderColor: emptyIconColor }]}>
+                      <Ionicons name="camera-outline" size={24} color={emptyIconColor} />
+                    </Pressable>
+                    <Text style={[styles.iconButtonLabel, { color: emptyIconColor }]}>Camera</Text>
+                  </View>
+                  <View style={styles.iconButtonColumn}>
+                    <Pressable onPress={() => pickImage(false)} style={[styles.iconButton, styles.iconButtonOutline, { borderColor: emptyIconColor }]}>
+                      <Ionicons name="images-outline" size={24} color={emptyIconColor} />
+                    </Pressable>
+                    <Text style={[styles.iconButtonLabel, { color: emptyIconColor }]}>Gallery</Text>
+                  </View>
                 </View>
-              ) : (
-                <View style={[styles.uploadPlaceholderFrame, { borderColor: colors.border, backgroundColor: isDark ? '#1C1C28' : '#F9F9FB' }]}>
-                  <Ionicons name="camera-outline" size={28} color={isDark ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.3)'} style={{ marginBottom: 12 }} />
-                  <Pressable onPress={() => pickImage(true)} style={[styles.pickerBtn, { backgroundColor: '#000000' }]}>
-                    <Text style={[styles.pickerBtnText, { color: '#FFFFFF' }]}>Take Selfie</Text>
-                  </Pressable>
-                  <Pressable onPress={() => pickImage(false)} style={styles.pickerTextLink}>
-                    <Text style={[styles.pickerTextLinkVal, { color: '#000000' }]}>Choose Gallery</Text>
-                  </Pressable>
-                </View>
-              )}
-            </View>
+              </View>
+            )}
           </Animated.View>
         ) : (
           <Animated.View style={[styles.resultContainer, { opacity: resultOpacity, transform: [{ scale: resultScale }] }]}>
             <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Virtual Try-On Result</Text>
             <View style={[styles.resultViewWrapper, { aspectRatio: resultAspectRatio }]}>
                 <View style={[styles.resultInnerFrame, { backgroundColor: isDark ? '#12121E' : '#F1F1F5', elevation: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.15, shadowRadius: 20 }]}>
-                  <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setIsImageViewerVisible(true)}>
+                  <Pressable style={StyleSheet.absoluteFill} onPress={() => setIsImageViewerVisible(true)}>
                     <Image 
                       source={{ uri: resultImage }} 
                       style={styles.resultImage} 
@@ -376,7 +487,7 @@ export default function TryOnScreen() {
             </View>
             
             <View style={styles.actionWrapper}>
-              <Pressable onPress={handleReset} style={({ pressed }) => [styles.resetButton, { backgroundColor: isDark ? '#FFFFFF' : '#181a1aff', opacity: pressed ? 0.8 : 1 }]}>
+              <Pressable onPress={handleReset} style={[styles.resetButton, { backgroundColor: isDark ? '#FFFFFF' : '#181a1aff' }]}>
                 <Text style={[styles.resetButtonText, { color: isDark ? '#111111' : '#FFFFFF' }]}>Try Another Photo</Text>
               </Pressable>
             </View>
@@ -385,7 +496,10 @@ export default function TryOnScreen() {
 
         {!resultImage && (
           <View style={styles.actionWrapper}>
-            <Pressable disabled={!activeUserImage || isGenerating} onPress={handleGenerate} style={({ pressed }) => [styles.generateButtonContainer, (!activeUserImage) && styles.disabledBtn]}>
+            <Pressable
+              disabled={!activeUserImage || (isGenerating && !isOverlayMinimized)}
+              onPress={isGenerating ? () => setIsOverlayMinimized(false) : handleGenerate}
+              style={({ pressed }) => [styles.generateButtonContainer, (!activeUserImage) && styles.disabledBtn]}>
               <View style={[styles.getStartedButton, { backgroundColor: isDark ? '#FFFFFF' : '#181a1aff' }]}>
                 
                 <Animated.Text style={[styles.buttonText, { 
@@ -440,7 +554,12 @@ export default function TryOnScreen() {
         />
       )}
 
-      <AITransitionOverlay visible={isGenerating} />
+      <AITransitionOverlay
+        visible={isGenerating && !isOverlayMinimized}
+        steps={TRY_ON_LOADING_STEPS}
+        loop
+        onMinimize={() => setIsOverlayMinimized(true)}
+      />
     </View>
   );
 }
@@ -451,24 +570,32 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: 14, fontWeight: '600', fontFamily: 'Mona-Sans', marginTop: 12 },
   backButton: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', marginLeft: -4 },
   scrollContent: { padding: 24 },
-  introCard: { borderRadius: 16, padding: 16, borderWidth: 1, marginBottom: 28 },
+  introCard: { borderRadius: 18, padding: 16, borderWidth: 1, marginBottom: 24 },
   introHeaderRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   introIconGlow: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
   introTitle: { fontSize: 16, fontWeight: '700', fontFamily: 'Mona-Sans' },
   introDesc: { fontSize: 13, lineHeight: 18, fontFamily: 'Mona-Sans' },
-  gridRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 32 },
-  cardWrapper: { width: CARD_SIZE },
   cardLabel: { fontSize: 12, fontWeight: '700', fontFamily: 'Mona-Sans', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 },
-  imageFrame: { width: CARD_SIZE, height: CARD_SIZE * 1.33, borderRadius: 16, borderWidth: 1.5, overflow: 'hidden', position: 'relative' },
   frameImage: { width: '100%', height: '100%' },
-  garmentBadge: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.65)', paddingVertical: 6, paddingHorizontal: 8 },
-  garmentBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: 'bold', fontFamily: 'Mona-Sans', textAlign: 'center' },
-  clearImageButton: { position: 'absolute', top: 8, right: 8, width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
-  uploadPlaceholderFrame: { width: CARD_SIZE, height: CARD_SIZE * 1.33, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', padding: 12 },
-  pickerBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginBottom: 8 },
-  pickerBtnText: { color: '#FFFFFF', fontSize: 11, fontWeight: 'bold', fontFamily: 'Mona-Sans' },
-  pickerTextLink: { paddingVertical: 4 },
-  pickerTextLinkVal: { fontSize: 11, fontWeight: 'bold', fontFamily: 'Mona-Sans' },
+  photoSection: { alignItems: 'center', marginBottom: 8 },
+  photoFrame: { width: PHOTO_FRAME_WIDTH, height: PHOTO_FRAME_WIDTH * 1.33, borderRadius: 28, borderWidth: 2, overflow: 'hidden', position: 'relative' },
+  photoFrameShadow: { shadowColor: '#FF007F', shadowOpacity: 0.18, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
+  photoFrameEmpty: { borderStyle: 'dashed', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
+  photoBottomFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 110 },
+  readyBadge: { position: 'absolute', top: 12, left: 12, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.55)' },
+  readyBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700', fontFamily: 'Mona-Sans' },
+  avatarRingOuter: { width: 120, height: 120, borderRadius: 60, alignItems: 'center', justifyContent: 'center', marginBottom: 18 },
+  avatarRingInner: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { fontSize: 18, fontWeight: '700', fontFamily: 'Mona-Sans', marginBottom: 4 },
+  emptySubtitle: { fontSize: 13, fontFamily: 'Mona-Sans', textAlign: 'center' },
+  photoActionsRow: { flexDirection: 'row', gap: 28, marginTop: 28 },
+  iconButtonColumn: { alignItems: 'center' },
+  iconButton: { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' },
+  iconButtonOutline: { borderWidth: 1.5, backgroundColor: 'transparent' },
+  iconButtonLabel: { marginTop: 8, fontSize: 12, fontWeight: '600', fontFamily: 'Mona-Sans' },
+  photoActionsOverlay: { position: 'absolute', bottom: 16, alignSelf: 'center', flexDirection: 'row', gap: 16 },
+  overlayIconButton: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.6)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  clearImageButton: { position: 'absolute', top: 12, right: 12, width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
   resultContainer: { alignItems: 'center', marginBottom: 32, width: '100%' },
   resultViewWrapper: { width: '90%', maxWidth: 500, alignItems: 'center' },
   resultInnerFrame: { width: '100%', height: '100%', borderRadius: 24, overflow: 'hidden', position: 'relative' },

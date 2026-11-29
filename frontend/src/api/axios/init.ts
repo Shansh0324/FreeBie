@@ -2,6 +2,7 @@ import client from './client';
 import setupInterceptors from './interceptors';
 import { useAuthStore } from '../../store/useAuthStore';
 import { logger } from '../../utils/logger';
+import { resetUserState } from '../../store/resetUserState';
 
 export const initializeAxiosInterceptors = (): void => {
   setupInterceptors(
@@ -23,6 +24,7 @@ export const initializeAxiosInterceptors = (): void => {
     // 3. Dispatch logout clear action on refresh failure
     () => {
       logger.info('[AxiosInit] Auth failure detected in intercepts, logging user out...');
+      resetUserState();
       useAuthStore.getState().clearCredentials();
     }
   );

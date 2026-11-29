@@ -3,6 +3,7 @@ import secureStorage from '../../../utils/secureStorage';
 import { STORAGE_KEYS } from '../../../constants/storage';
 import authService from '../../../api/services/auth.service';
 import { logger } from '../../../utils/logger';
+import { resetUserState } from '../../../store/resetUserState';
 
 export const useLogout = () => {
   const clearCredentials = useAuthStore((state) => state.clearCredentials);
@@ -21,6 +22,8 @@ export const useLogout = () => {
     } finally {
       // Always wipe credentials locally even if server logout request fails
       logger.info('[useLogout] Flushing local session caches and token storage...');
+      await secureStorage.remove(STORAGE_KEYS.REFRESH_TOKEN).catch(() => undefined);
+      resetUserState();
       clearCredentials();
     }
   };

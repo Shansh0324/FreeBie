@@ -1,34 +1,28 @@
 import apiClient from '../axios/client';
+import { ENDPOINTS } from '../endpoints';
+import { IOrder, OrderFilter } from '../../types/commerce.types';
 
-export interface IOrder {
-  _id: string;
-  orderNumber: string;
-  productId: string;
-  name: string;
-  price: number;
-  thumbnail: string;
-  size: string;
-  status: string;
-  type: string;
-  createdAt: string;
-}
+export const orderService = {
+  /** Places an order for everything in the server-side cart */
+  checkout: async (addressId: string): Promise<IOrder> => {
+    const response = await apiClient.post(ENDPOINTS.ORDERS.CHECKOUT, { addressId });
+    return response.data.data;
+  },
 
-export interface OrdersResponse {
-  success: boolean;
-  data: IOrder[];
-}
+  getOrders: async (status?: OrderFilter): Promise<IOrder[]> => {
+    const response = await apiClient.get(ENDPOINTS.ORDERS.LIST, { params: status ? { status } : undefined });
+    return response.data.data;
+  },
 
-export const getOrders = async (): Promise<OrdersResponse> => {
-  const response = await apiClient.get('/orders');
-  return response.data;
+  getOrder: async (id: string): Promise<IOrder> => {
+    const response = await apiClient.get(ENDPOINTS.ORDERS.DETAIL(id));
+    return response.data.data;
+  },
+
+  cancelOrder: async (id: string, reason?: string): Promise<IOrder> => {
+    const response = await apiClient.post(ENDPOINTS.ORDERS.CANCEL(id), { reason });
+    return response.data.data;
+  },
 };
 
-export const createOrders = async (items: any[]): Promise<OrdersResponse> => {
-  const response = await apiClient.post('/orders', { items });
-  return response.data;
-};
-
-export default {
-  getOrders,
-  createOrders,
-};
+export default orderService;

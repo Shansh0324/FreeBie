@@ -1,39 +1,59 @@
 import React, { memo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { Image } from 'expo-image';
 import { Trash2, Plus, Minus } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
 import useTheme from '../../../hooks/useTheme';
 import { ICartItem } from '../../../types/product.types';
 import { formatCurrency } from '../../../utils/formatters';
 
 interface CartItemCardProps {
   item: ICartItem;
-  onIncrement: (productId: string) => void;
-  onDecrement: (productId: string) => void;
-  onRemove: (productId: string) => void;
+  /** A request for this line is in flight */
+  pending: boolean;
+  onPress: (item: ICartItem) => void;
+  onIncrement: (item: ICartItem) => void;
+  onDecrement: (item: ICartItem) => void;
+  onRemove: (item: ICartItem) => void;
 }
+
+/** A line the user can't check out as-is: sold out, or more in the cart than is in stock */
+export const getCartLineIssue = (item: ICartItem): string | null => {
+  if (!item.inStock || item.maxQuantity <= 0) return 'Out of stock. Remove it to continue.';
+  if (item.quantity > item.maxQuantity) return `Only ${item.maxQuantity} available. Reduce the quantity to continue.`;
+  return null;
+};
 
 const CartItemCard: React.FC<CartItemCardProps> = ({
   item,
+  pending,
+  onPress,
   onIncrement,
   onDecrement,
   onRemove,
 }) => {
   const { colors } = useTheme();
-  const router = useRouter();
+  const issue = getCartLineIssue(item);
+  const outOfStock = !item.inStock || item.maxQuantity <= 0;
+  const canIncrement = !pending && !outOfStock && item.quantity < item.maxQuantity;
+  const canDecrement = !pending && !outOfStock;
 
   return (
-    <TouchableOpacity 
-      activeOpacity={0.8} 
-      onPress={() => router.push(`/product/${item.productId}`)}
-      style={[styles.cardContainer, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
+    <TouchableOpacity
+      activeOpacity={0.8}
+      onPress={() => onPress(item)}
+      style={[
+        styles.cardContainer,
+        { backgroundColor: colors.surfaceElevated, borderColor: issue ? colors.error : colors.border },
+      ]}
     >
-      <View style={styles.imageContainer}>
-        <Image 
-          source={{ uri: item.thumbnail }} 
-          style={styles.image} 
-          resizeMode="cover" 
-        />
+      <View style={[styles.imageContainer, { backgroundColor: colors.surface }]}>
+        {!!item.thumbnail && (
+          <Image
+            source={{ uri: item.thumbnail }}
+            style={[styles.image, outOfStock && styles.imageDimmed]}
+            contentFit="cover"
+          />
+        )}
       </View>
 
       <View style={styles.detailsContainer}>
@@ -41,40 +61,70 @@ const CartItemCard: React.FC<CartItemCardProps> = ({
           <Text style={[styles.titleText, { color: colors.text }]} numberOfLines={1}>
             {item.name}
           </Text>
-          <TouchableOpacity onPress={() => onRemove(item.id || item.productId)} style={styles.deleteButton}>
-            <Trash2 size={16} color={colors.error} />
+          <TouchableOpacity
+            onPress={() => onRemove(item)}
+            disabled={pending}
+            style={styles.deleteButton}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel={`Remove ${item.name} from cart`}
+          >
+            <Trash2 size={16} color={pending ? colors.textTertiary : colors.error} />
           </TouchableOpacity>
         </View>
-        
-        <Text style={[styles.sizeText, { color: colors.textSecondary }]}>
-          Size {item.size || 'M'}
-        </Text>
-        
+
+        <Text style={[styles.sizeText, { color: colors.textSecondary }]}>Size {item.size}</Text>
+
+        {!!issue && (
+          <Text style={[styles.issueText, { color: colors.error }]} numberOfLines={2}>
+            {issue}
+          </Text>
+        )}
+
         <View style={styles.bottomRow}>
-          <Text style={[styles.priceText, { color: colors.text }]}>
+          <Text style={[styles.priceText, { color: outOfStock ? colors.textSecondary : colors.text }]}>
             {formatCurrency(item.price)}
           </Text>
-          
-          <View style={[styles.quantityContainer, { borderColor: colors.border }]}>
-            <TouchableOpacity 
-              onPress={() => onDecrement(item.id || item.productId)}
-              style={styles.quantityButton}
-            >
-              <Minus size={14} color={colors.textSecondary} />
-            </TouchableOpacity>
-            
-            <Text style={[styles.quantityText, { color: colors.text }]}>
-              {item.quantity}
-            </Text>
-            
-            <TouchableOpacity 
-              onPress={() => onIncrement(item.id || item.productId)}
-              style={styles.quantityButton}
-            >
-              <Plus size={14} color={colors.text} />
-            </TouchableOpacity>
-          </View>
+
+          {outOfStock ? (
+            <View style={[styles.outOfStockBadge, { backgroundColor: colors.errorLight }]}>
+              <Text style={[styles.outOfStockText, { color: colors.error }]}>Out of stock</Text>
+            </View>
+          ) : (
+            <View style={[styles.quantityContainer, { borderColor: colors.border }]}>
+              <TouchableOpacity
+                onPress={() => onDecrement(item)}
+                disabled={!canDecrement}
+                style={styles.quantityButton}
+                accessibilityLabel="Decrease quantity"
+              >
+                <Minus size={14} color={canDecrement ? colors.text : colors.textTertiary} />
+              </TouchableOpacity>
+
+              <View style={styles.quantityValue}>
+                {pending ? (
+                  <ActivityIndicator size="small" color={colors.text} />
+                ) : (
+                  <Text style={[styles.quantityText, { color: colors.text }]}>{item.quantity}</Text>
+                )}
+              </View>
+
+              <TouchableOpacity
+                onPress={() => onIncrement(item)}
+                disabled={!canIncrement}
+                style={styles.quantityButton}
+                accessibilityLabel="Increase quantity"
+              >
+                <Plus size={14} color={canIncrement ? colors.text : colors.textTertiary} />
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
+
+        {!outOfStock && !issue && item.quantity >= item.maxQuantity && (
+          <Text style={[styles.limitText, { color: colors.textSecondary }]}>
+            Maximum quantity reached
+          </Text>
+        )}
       </View>
     </TouchableOpacity>
   );
@@ -92,13 +142,15 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 8,
-    backgroundColor: '#F5F5F5',
     overflow: 'hidden',
     marginRight: 16,
   },
   image: {
     width: '100%',
     height: '100%',
+  },
+  imageDimmed: {
+    opacity: 0.4,
   },
   detailsContainer: {
     flex: 1,
@@ -124,6 +176,11 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: 8,
   },
+  issueText: {
+    fontSize: 12,
+    fontFamily: 'Inter_500Medium',
+    marginBottom: 8,
+  },
   bottomRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -141,17 +198,36 @@ const styles = StyleSheet.create({
     height: 32,
   },
   quantityButton: {
-    width: 28,
+    width: 32,
     height: 32,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  quantityValue: {
+    width: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   quantityText: {
-    width: 20,
     textAlign: 'center',
     fontSize: 14,
     fontFamily: 'Inter_600SemiBold',
-  }
+  },
+  outOfStockBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  outOfStockText: {
+    fontSize: 12,
+    fontFamily: 'Inter_600SemiBold',
+  },
+  limitText: {
+    fontSize: 11,
+    fontFamily: 'Inter_400Regular',
+    marginTop: 6,
+    textAlign: 'right',
+  },
 });
 
 export default memo(CartItemCard);

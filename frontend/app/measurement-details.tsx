@@ -1,66 +1,133 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, Platform, Image, Animated, Dimensions, DeviceEventEmitter } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Constants from 'expo-constants';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Image, Animated, Dimensions, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ChevronLeft, MessageSquare, Plus, RefreshCw, Box } from 'lucide-react-native';
+import { MessageSquare, Plus, RefreshCw, Box, Ruler, AlertCircle } from 'lucide-react-native';
 import { BlurView } from 'expo-blur';
-import client from '../src/api/axios/client';
-import ENDPOINTS from '../src/api/endpoints';
-import { queryClient } from '../src/api/queryClient';
 import Header from '../src/components/shared/Header';
+import EmptyState from '../src/components/ui/EmptyState';
 import useTheme from '../src/hooks/useTheme';
-import AITransitionOverlay from '../src/modules/try-on/components/AITransitionOverlay';
+import { profileService } from '../src/api/services/profile.service';
+import { getErrorMessage } from '../src/utils/errorHandler';
+
+type MeasurementDetails = {
+  raw: Record<string, number | undefined>;
+  sizes: Record<string, string>;
+  bodyType?: string;
+  confidence?: number;
+  heightCm?: number;
+};
+
+const NOT_DETECTED = 'Not detected';
+
+const SIZE_LABELS: Record<string, string> = {
+  shirt: 'Shirt',
+  t_shirt: 'T-Shirt',
+  tshirt: 'T-Shirt',
+  jeans: 'Jeans',
+  trouser: 'Trousers',
+  trousers: 'Trousers',
+  pants: 'Pants',
+  blazer: 'Blazer',
+  jacket: 'Jacket',
+  shoes: 'Shoes',
+};
+
+const titleCase = (value: string) =>
+  value
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map(word => word[0].toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+
+/** Size chart keys arrive as e.g. "t_shirt"; anything unknown is turned into readable words */
+const sizeLabel = (key: string) => SIZE_LABELS[key.toLowerCase()] ?? titleCase(key.replace(/_size$/i, ''));
+
+const formatCm = (value?: number) =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? `${value.toFixed(1)} cm` : NOT_DETECTED;
+
+const formatConfidence = (value?: number) => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return `${Math.round(value <= 1 ? value * 100 : value)}%`;
+};
+
+const normalize = (input: any): MeasurementDetails | null => {
+  if (!input || typeof input !== 'object') return null;
+  const raw = input.raw_measurements || input.measurements;
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    raw,
+    sizes: input.recommended_sizes && typeof input.recommended_sizes === 'object' ? input.recommended_sizes : {},
+    bodyType: typeof input.body_type === 'string' && input.body_type.trim() ? input.body_type : undefined,
+    confidence: typeof input.confidence === 'number' ? input.confidence : undefined,
+    heightCm: typeof input.height_cm === 'number' ? input.height_cm : undefined,
+  };
+};
+
+const parseParam = (data: unknown): MeasurementDetails | null => {
+  if (typeof data !== 'string' || !data) return null;
+  try {
+    return normalize(JSON.parse(data));
+  } catch {
+    return null;
+  }
+};
+
+const BADGES: { key: string; label: string; position: Record<string, string> }[] = [
+  { key: 'shoulder', label: 'Shoulder', position: { top: '16%', left: '15%' } },
+  { key: 'chest', label: 'Chest', position: { top: '22%', right: '12%' } },
+  { key: 'waist', label: 'Waist', position: { top: '35%', right: '15%' } },
+  { key: 'arm_length', label: 'Arm', position: { top: '42%', left: '0%' } },
+  { key: 'hip', label: 'Hips', position: { top: '50%', left: '25%' } },
+  { key: 'leg_length', label: 'Leg', position: { top: '64%', left: '4%' } },
+  { key: 'inseam', label: 'Inseam', position: { top: '75%', right: '22%' } },
+];
 
 export default function MeasurementDetailsScreen() {
   const router = useRouter();
-  const { data, conversationId } = useLocalSearchParams();
-  const { colors } = useTheme();
-  const [isGeneratingAvatar, setIsGeneratingAvatar] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const params = useLocalSearchParams<{ data?: string; conversationId?: string }>();
+  const conversationId = typeof params.conversationId === 'string' ? params.conversationId : '';
+  const { colors, isDark } = useTheme();
 
-  let result: any = {};
-  try {
-    if (data && typeof data === 'string') {
-      result = JSON.parse(data);
+  const paramDetails = useMemo(() => parseParam(params.data), [params.data]);
+  const [details, setDetails] = useState<MeasurementDetails | null>(paramDetails);
+  const [isLoading, setIsLoading] = useState(!paramDetails);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const loadSaved = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setIsRefreshing(true);
+    else setIsLoading(true);
+    setLoadError(null);
+    try {
+      const profile = await profileService.get();
+      setDetails(normalize(profile.measurements));
+    } catch (error) {
+      setLoadError(getErrorMessage(error));
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
     }
-  } catch (e) {
-    console.error(e);
-  }
+  }, []);
 
-  const raw = result.raw_measurements || result.measurements || {};
-  const rec = result.recommended_sizes || {};
-  const bodyType = result.body_type || 'Average';
-
-  const sizeEntries = [
-    { key: 'shirt_size', label: 'Shirt' },
-    { key: 'trouser_size', label: 'Trouser' },
-    { key: 'blazer_size', label: 'Blazer' },
-  ].filter(s => rec[s.key]);
+  useEffect(() => {
+    if (paramDetails) {
+      setDetails(paramDetails);
+      setIsLoading(false);
+    } else {
+      loadSaved();
+    }
+  }, [paramDetails, loadSaved]);
 
   // FAB Animation state
   const [isOpen, setIsOpen] = useState(false);
   const animation = useRef(new Animated.Value(0)).current;
-
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (isGeneratingAvatar) {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.2, duration: 800, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 800, useNativeDriver: true })
-        ])
-      ).start();
-    }
-  }, [isGeneratingAvatar]);
 
   const toggleMenu = () => {
     const toValue = isOpen ? 0 : 1;
     Animated.spring(animation, {
       toValue,
       friction: 6,
-      useNativeDriver: false
+      useNativeDriver: false,
     }).start();
     setIsOpen(!isOpen);
   };
@@ -68,188 +135,221 @@ export default function MeasurementDetailsScreen() {
   const { width: screenWidth } = Dimensions.get('window');
   const fabWidth = animation.interpolate({
     inputRange: [0, 1],
-    outputRange: [60, screenWidth * 0.9]
+    outputRange: [60, screenWidth * 0.9],
   });
 
   const rotation = animation.interpolate({
     inputRange: [0, 1],
-    outputRange: ['0deg', '45deg']
+    outputRange: ['0deg', '45deg'],
   });
 
-  const handleGenerateAvatar = async () => {
-    setIsGeneratingAvatar(true);
-    // Add a tiny delay for visual effect of button press before transition
-    await new Promise(res => setTimeout(res, 300));
-    setIsGeneratingAvatar(false);
-    
+  const startScan = () => {
+    router.replace({ pathname: '/measurement-camera', params: { conversationId } });
+  };
+
+  const handleGenerateAvatar = () => {
+    if (!details) return;
     router.push({
       pathname: '/avatar-viewer',
-      params: { 
+      params: {
         action: 'generate',
-        data: JSON.stringify(result)
-      }
+        data: JSON.stringify({
+          raw_measurements: details.raw,
+          body_type: details.bodyType,
+          height_cm: details.heightCm,
+        }),
+      },
     });
   };
 
-  const handleContinueToChat = async () => {
-    setIsSubmitting(true);
-    try {
-      let activeId = conversationId;
-      if (!activeId || activeId === 'undefined' || activeId === 'null') {
-        const startRes = await client.post(ENDPOINTS.CHAT.START_SESSION);
-        if (startRes.data.success) {
-          activeId = startRes.data.data._id;
-        } else {
-          throw new Error('Failed to start chat session');
-        }
-      }
-
-      const message = `Here are my body measurements:
-Shoulder: ${raw.shoulder} cm
-Chest: ${raw.chest} cm
-Waist: ${raw.waist} cm
-Hips: ${raw.hip} cm
-Arm Length: ${raw.arm_length} cm
-Inseam: ${raw.inseam} cm
-
-My body type is ${bodyType}. 
-Recommended Top Size: ${rec.top_size_label}
-Recommended Bottom Size: ${rec.bottom_size_label}
-
-Please give me some styling advice based on these measurements.`;
-
-      DeviceEventEmitter.emit('START_CHAT_TRANSITION', {
-        conversationId: activeId,
-        autoMessage: message
-      });
-
-      setTimeout(() => {
-        setIsSubmitting(false);
-      }, 1500);
-
-    } catch (error) {
-      console.error(error);
-      Alert.alert("Error", "Could not integrate measurements with chat.");
-      setIsSubmitting(false);
-    }
+  const handleContinueToChat = () => {
+    if (!details) return;
+    // The chat screen streams Tailo's advice for these measurements (and saves them to the profile)
+    router.dismissTo({
+      pathname: '/chat',
+      params: {
+        conversationId,
+        measurementScan: JSON.stringify({
+          measurements: details.raw,
+          recommended_sizes: details.sizes,
+          body_type: details.bodyType,
+          confidence: details.confidence,
+        }),
+        requestId: String(Date.now()),
+      },
+    });
   };
 
-  const formatCm = (val: any) => val ? `${val.toFixed(1)}cm` : '--';
+  const sizeEntries = details ? Object.entries(details.sizes).filter(([, value]) => !!value) : [];
+  const confidence = formatConfidence(details?.confidence);
+
+  const renderBody = () => {
+    if (isLoading) {
+      return (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={colors.text} />
+        </View>
+      );
+    }
+
+    if (loadError) {
+      return (
+        <View style={styles.center}>
+          <AlertCircle size={44} color={colors.error} />
+          <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn't load your measurements</Text>
+          <Text style={[styles.stateMessage, { color: colors.textSecondary }]}>{loadError}</Text>
+          <TouchableOpacity style={[styles.stateButton, { backgroundColor: colors.text }]} onPress={() => loadSaved()}>
+            <Text style={[styles.stateButtonText, { color: colors.background }]}>Try again</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    if (!details) {
+      return (
+        <View style={styles.center}>
+          <EmptyState
+            icon={<Ruler size={56} color={colors.textTertiary} />}
+            title="No measurements yet"
+            description="Take a quick body scan to get your measurements and recommended sizes."
+          />
+          <TouchableOpacity style={[styles.stateButton, { backgroundColor: colors.text, marginBottom: 60 }]} onPress={startScan}>
+            <Text style={[styles.stateButtonText, { color: colors.background }]}>Start body scan</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    return (
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          !paramDetails ? (
+            <RefreshControl refreshing={isRefreshing} onRefresh={() => loadSaved(true)} tintColor={colors.text} colors={[colors.text]} />
+          ) : undefined
+        }
+      >
+        <View style={styles.imageContainer}>
+          <Image
+            source={require('../assets/body.jpg')}
+            style={styles.bodyImage}
+            resizeMode="contain"
+          />
+          {BADGES.map(badge => (
+            <View key={badge.key} style={[styles.labelBadge, badge.position as any]}>
+              <Text style={styles.labelText}>{badge.label}</Text>
+              <Text style={styles.labelValue}>{formatCm(details.raw[badge.key])}</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={[styles.tableCard, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+          <Text style={[styles.tableTitle, { color: colors.text }]}>Size Guide & Profile</Text>
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+          {sizeEntries.length > 0 ? (
+            sizeEntries.map(([key, value]) => (
+              <View key={key}>
+                <View style={styles.tableRow}>
+                  <Text style={[styles.tableLabel, { color: colors.textSecondary }]}>{sizeLabel(key)}</Text>
+                  <Text style={[styles.tableValue, { color: colors.text }]}>{value}</Text>
+                </View>
+                <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              </View>
+            ))
+          ) : (
+            <View>
+              <View style={styles.tableRow}>
+                <Text style={[styles.tableLabel, { color: colors.textSecondary }]}>Recommended sizes</Text>
+                <Text style={[styles.tableValue, { color: colors.textTertiary }]}>{NOT_DETECTED}</Text>
+              </View>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            </View>
+          )}
+
+          <View style={styles.tableRow}>
+            <Text style={[styles.tableLabel, { color: colors.textSecondary }]}>Body Type</Text>
+            <Text style={[styles.tableValue, { color: details.bodyType ? colors.text : colors.textTertiary }]}>
+              {details.bodyType ? titleCase(details.bodyType) : NOT_DETECTED}
+            </Text>
+          </View>
+
+          {details.heightCm ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={styles.tableRow}>
+                <Text style={[styles.tableLabel, { color: colors.textSecondary }]}>Height</Text>
+                <Text style={[styles.tableValue, { color: colors.text }]}>{`${details.heightCm} cm`}</Text>
+              </View>
+            </>
+          ) : null}
+
+          {confidence ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={styles.tableRow}>
+                <Text style={[styles.tableLabel, { color: colors.textSecondary }]}>Scan Confidence</Text>
+                <Text style={[styles.tableValue, { color: colors.text }]}>{confidence}</Text>
+              </View>
+            </>
+          ) : null}
+        </View>
+      </ScrollView>
+    );
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <Header 
-        title="Measurement Details" 
-        onBackPress={() => router.replace('/measurement-camera')}
-      />
+      <Header title="Measurement Details" />
       <View style={[styles.headerSeparator, { backgroundColor: colors.border }]} />
-      
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* Body Image Map */}
-        <View style={styles.imageContainer}>
-          <Image 
-            source={require('../assets/body.jpg')} 
-            style={styles.bodyImage} 
-            resizeMode="contain" 
-          />
-          
-          <View style={[styles.labelBadge, { top: '16%', left: '15%' }]}>
-            <Text style={styles.labelText}>Shoulder</Text>
-            <Text style={styles.labelValue}>{formatCm(raw.shoulder)}</Text>
-          </View>
 
-          <View style={[styles.labelBadge, { top: '22%', right: '12%' }]}>
-            <Text style={styles.labelText}>Chest</Text>
-            <Text style={styles.labelValue}>{formatCm(raw.chest)}</Text>
-          </View>
+      {renderBody()}
 
-          <View style={[styles.labelBadge, { top: '35%', right: '15%' }]}>
-            <Text style={styles.labelText}>Waist</Text>
-            <Text style={styles.labelValue}>{formatCm(raw.waist)}</Text>
-          </View>
+      {details && !isLoading && !loadError && (
+        <Animated.View style={[styles.fabContainer, { width: fabWidth, right: screenWidth * 0.05 }]}>
+          <BlurView
+            intensity={80}
+            tint={isDark ? 'dark' : 'light'}
+            style={[styles.fabBlur, { backgroundColor: isDark ? 'rgba(38, 38, 38, 0.91)' : 'rgba(241, 241, 241, 0.91)' }]}
+          >
+            <View style={styles.fabInner}>
+              {isOpen && (
+                <View style={styles.fabActions}>
+                  <TouchableOpacity onPress={handleGenerateAvatar} style={styles.fabActionBtnTouch} accessibilityLabel="Generate 3D avatar">
+                    <View style={styles.fabActionBtn}>
+                      <Box size={22} color="#FFF" />
+                    </View>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={handleContinueToChat} style={styles.fabActionBtnTouch} accessibilityLabel="Get styling advice in chat">
+                    <View style={styles.fabActionBtn}>
+                      <MessageSquare size={22} color="#FFF" />
+                    </View>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={startScan} style={styles.fabActionBtnTouch} accessibilityLabel="Scan again">
+                    <View style={styles.fabActionBtn}>
+                      <RefreshCw size={22} color="#FFF" />
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              )}
 
-          <View style={[styles.labelBadge, { top: '47%', left: '25%' }]}>
-            <Text style={styles.labelText}>Hips</Text>
-            <Text style={styles.labelValue}>{formatCm(raw.hip)}</Text>
-          </View>
-
-          <View style={[styles.labelBadge, { top: '42%', left: '0%' }]}>
-            <Text style={styles.labelText}>Arm</Text>
-            <Text style={styles.labelValue}>{formatCm(raw.arm_length)}</Text>
-          </View>
-
-          <View style={[styles.labelBadge, { top: '75%', right: '22%' }]}>
-            <Text style={styles.labelText}>Inseam</Text>
-            <Text style={styles.labelValue}>{formatCm(raw.inseam)}</Text>
-          </View>
-        </View>
-
-        {/* Clean Table for Recommendations */}
-        <View style={styles.tableCard}>
-          <Text style={styles.tableTitle}>Size Guide & Profile</Text>
-          <View style={styles.divider} />
-          
-          {sizeEntries.map(s => (
-            <View key={s.key}>
-              <View style={styles.tableRow}>
-                <Text style={styles.tableLabel}>{s.label}</Text>
-                <Text style={styles.tableValue}>{rec[s.key]}</Text>
-              </View>
-              <View style={styles.divider} />
+              <TouchableOpacity style={styles.fabToggle} onPress={toggleMenu} activeOpacity={0.8} accessibilityLabel="Measurement actions">
+                <Animated.View style={{ transform: [{ rotate: rotation }] }}>
+                  <Plus size={28} color="#FFF" />
+                </Animated.View>
+              </TouchableOpacity>
             </View>
-          ))}
-          
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Body Type</Text>
-            <Text style={styles.tableValue}>{bodyType}</Text>
-          </View>
-        </View>
-      </ScrollView>
-
-      {/* Expandable Glassmorphism FAB */}
-      <Animated.View style={[styles.fabContainer, { width: fabWidth, right: screenWidth * 0.05 }]}>
-        <BlurView intensity={80} tint="light" style={styles.fabBlur}>
-          <View style={styles.fabInner}>
-            
-            {/* Actions (Only visible when expanded) */}
-            {isOpen && (
-              <View style={styles.fabActions}>
-                <TouchableOpacity onPress={handleGenerateAvatar} disabled={isGeneratingAvatar} style={styles.fabActionBtnTouch}>
-                  <View style={styles.fabActionBtn}>
-                    {isGeneratingAvatar ? <ActivityIndicator color="#FFF" size="small" /> : <Box size={22} color="#FFF" />}
-                  </View>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={handleContinueToChat} disabled={isSubmitting} style={styles.fabActionBtnTouch}>
-                  <View style={styles.fabActionBtn}>
-                    {isSubmitting ? <ActivityIndicator color="#d3d3d3ff" size="small" /> : <MessageSquare size={22} color="#FFF" />}
-                  </View>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => router.replace('/measurement-camera')} style={styles.fabActionBtnTouch}>
-                  <View style={styles.fabActionBtn}>
-                    <RefreshCw size={22} color="#FFF" />
-                  </View>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Toggle Button */}
-            <TouchableOpacity style={styles.fabToggle} onPress={toggleMenu} activeOpacity={0.8}>
-              <Animated.View style={{ transform: [{ rotate: rotation }] }}>
-                <Plus size={28} color="#FFF" />
-              </Animated.View>
-            </TouchableOpacity>
-
-          </View>
-        </BlurView>
-      </Animated.View>
+          </BlurView>
+        </Animated.View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { 
-    flex: 1 
+  container: {
+    flex: 1,
   },
   headerSeparator: {
     height: 1,
@@ -257,9 +357,37 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 8,
   },
-  scrollContent: { 
-    padding: 20, 
-    paddingBottom: 120 
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  stateTitle: {
+    fontSize: 18,
+    fontFamily: 'Inter_700Bold',
+    marginTop: 16,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  stateMessage: {
+    fontSize: 14,
+    fontFamily: 'Inter_400Regular',
+    textAlign: 'center',
+    marginBottom: 24,
+  },
+  stateButton: {
+    paddingHorizontal: 28,
+    paddingVertical: 14,
+    borderRadius: 24,
+  },
+  stateButtonText: {
+    fontSize: 15,
+    fontFamily: 'Inter_600SemiBold',
+  },
+  scrollContent: {
+    padding: 20,
+    paddingBottom: 120,
   },
   imageContainer: {
     height: 450,
@@ -301,7 +429,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   tableCard: {
-    backgroundColor: '#FFF',
     borderRadius: 16,
     padding: 20,
     shadowColor: '#000',
@@ -310,12 +437,10 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 2,
     borderWidth: 1,
-    borderColor: '#F3F4F6',
   },
   tableTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111827',
     marginBottom: 16,
   },
   tableRow: {
@@ -326,17 +451,14 @@ const styles = StyleSheet.create({
   },
   tableLabel: {
     fontSize: 15,
-    color: '#4B5563',
     fontWeight: '500',
   },
   tableValue: {
     fontSize: 16,
-    color: '#111827',
     fontWeight: '700',
   },
   divider: {
     height: 1,
-    backgroundColor: '#F3F4F6',
   },
   fabContainer: {
     position: 'absolute',
@@ -354,7 +476,6 @@ const styles = StyleSheet.create({
   fabBlur: {
     flex: 1,
     borderRadius: 30,
-    backgroundColor: 'rgba(241, 241, 241, 0.91)',
   },
   fabInner: {
     flex: 1,
@@ -389,38 +510,4 @@ const styles = StyleSheet.create({
     backgroundColor: '#000',
     borderRadius: 30,
   },
-  generatingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 9999,
-  },
-  pulseContainer: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  pulseInner: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#FFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  generatingText: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#FFF',
-    marginTop: 10,
-  },
-  generatingSubtext: {
-    fontSize: 14,
-    color: '#CCC',
-    marginTop: 8,
-  }
 });

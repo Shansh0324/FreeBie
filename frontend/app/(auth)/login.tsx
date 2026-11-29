@@ -9,14 +9,11 @@ import {
   Alert,
   Dimensions,
   ScrollView,
-  Image,
-  Modal,
 } from 'react-native';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'expo-router';
 import { Eye, EyeOff } from 'lucide-react-native';
-import { FontAwesome } from '@expo/vector-icons';
 
 import { loginSchema, LoginInput } from '../../src/modules/auth/schemas/auth.schemas';
 import useLogin from '../../src/modules/auth/hooks/useLogin';
@@ -83,41 +80,6 @@ export default function LoginScreen() {
         setShowErrorModal(true);
       }
     }
-  };
-
-  const handleSocialLogin = (provider: string) => {
-    setErrorMessage(null);
-    setFieldErrors({});
-
-    const mockUser = {
-      id: `mock-${provider.toLowerCase()}-${Date.now()}`,
-      name: `${provider} User`,
-      email: `${provider.toLowerCase()}.user@example.com`,
-      isVerified: true,
-      avatar: `https://api.dicebear.com/7.x/adventurer/svg?seed=${provider}`,
-    };
-
-    const mockTokens = {
-      accessToken: `mock-access-token-${Date.now()}`,
-      refreshToken: `mock-refresh-token-${Date.now()}`,
-    };
-
-    setLoginUserName(mockUser.name);
-    setAuthData({ user: mockUser, tokens: mockTokens });
-
-    Alert.alert(
-      `${provider} Sign-In`,
-      `Would you like to sign in securely using your ${provider} account?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Continue', 
-          onPress: () => {
-            setShowSuccessModal(true);
-          }
-        }
-      ]
-    );
   };
 
   const getFieldError = (field: string, formError?: string) =>
@@ -253,36 +215,6 @@ export default function LoginScreen() {
                   <Text style={styles.submitButtonText}>Login</Text>
                 )}
               </TouchableOpacity>
-
-              {/* Social Logins Divider & Buttons */}
-              <View style={styles.dividerContainer}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>or sign in with</Text>
-                <View style={styles.dividerLine} />
-              </View>
-
-              <View style={styles.socialButtonsContainer}>
-                <TouchableOpacity
-                  onPress={() => handleSocialLogin('Google')}
-                  style={styles.socialButton}
-                  activeOpacity={0.7}
-                >
-                  <Image 
-                    source={{ uri: 'https://developers.google.com/static/identity/images/g-logo.png' }} 
-                    style={{ width: 22, height: 22 }} 
-                  />
-                  <Text style={styles.socialButtonText}>Continue with Google</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => handleSocialLogin('Facebook')}
-                  style={styles.socialButton}
-                  activeOpacity={0.7}
-                >
-                  <FontAwesome name="facebook" size={22} color="#1877F2" />
-                  <Text style={styles.socialButtonText}>Continue with Facebook</Text>
-                </TouchableOpacity>
-              </View>
 
               {/* Flexible spacer to push footer down */}
               <View style={{ flex: 1, minHeight: 20 }} />
@@ -483,44 +415,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_500Medium',
     fontSize: 16,
     color: '#FFFFFF',
-  },
-  dividerContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 24,
-    width: '100%',
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#EEEEEE',
-  },
-  dividerText: {
-    fontFamily: 'Inter_400Regular',
-    fontSize: 12,
-    color: '#A3A3A3',
-    paddingHorizontal: 12,
-  },
-  socialButtonsContainer: {
-    width: '100%',
-    gap: 12,
-  },
-  socialButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
-    borderRadius: 8,
-    height: 52,
-    width: '100%',
-    gap: 10,
-    backgroundColor: '#FFFFFF',
-  },
-  socialButtonText: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 14,
-    color: '#000000',
   },
   footerContainer: {
     width: '100%',

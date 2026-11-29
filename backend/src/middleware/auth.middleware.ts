@@ -40,6 +40,14 @@ export const protect = async (
       return;
     }
 
+    // Tokens issued before a password change are no longer valid
+    // (iat has 1s resolution, so allow a second for a login right after the change)
+    const issuedAt = (decoded as IAccessTokenPayload & { iat?: number }).iat;
+    if (user.passwordChangedAt && issuedAt && user.passwordChangedAt.getTime() - 1000 > issuedAt * 1000) {
+      next(new ApiError(401, MESSAGES.AUTH.SESSION_EXPIRED));
+      return;
+    }
+
     // 4. Attach decoded token properties and full user instance to request object
     req.user = user;
     req.userId = decoded.userId;

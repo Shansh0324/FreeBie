@@ -1,208 +1,225 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, PanResponder, Dimensions } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Modal,
+  ScrollView,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { X } from 'lucide-react-native';
+import useTheme from '../../../hooks/useTheme';
+import { useProductCategories, useProductColors } from './CategorySlider';
+
+export interface ProductFilterValues {
+  sortBy?: string;
+  order?: 'asc' | 'desc';
+  minPrice?: number;
+  maxPrice?: number;
+  color?: string;
+  /** Category name from GET /products/categories */
+  category?: string;
+}
 
 interface FilterModalProps {
   visible: boolean;
+  /** Filters currently applied; the form starts from these each time it opens */
+  value: ProductFilterValues;
   onClose: () => void;
-  onApply: (filters: any) => void;
+  onApply: (filters: ProductFilterValues) => void;
 }
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+/** Sort options map onto the backend's sortBy/order. "Relevance" is the server default (trending). */
+const SORT_OPTIONS: { key: string; label: string; sortBy?: string; order?: 'asc' | 'desc' }[] = [
+  { key: 'relevance', label: 'Relevance' },
+  { key: 'newest', label: 'Newest', sortBy: 'createdAt', order: 'desc' },
+  { key: 'price_asc', label: 'Price: Low - High', sortBy: 'finalPrice', order: 'asc' },
+  { key: 'price_desc', label: 'Price: High - Low', sortBy: 'finalPrice', order: 'desc' },
+  { key: 'rating', label: 'Top rated', sortBy: 'rating', order: 'desc' },
+  { key: 'reviews', label: 'Most reviewed', sortBy: 'totalReviews', order: 'desc' },
+];
 
-export const FilterModal: React.FC<FilterModalProps> = ({ visible, onClose, onApply }) => {
-  const [sortBy, setSortBy] = useState('Relevance');
-  const sortOptions = ['Relevance', 'Price: Low - High', 'Price: High - Low'];
+const sortKeyFor = (value: ProductFilterValues) =>
+  SORT_OPTIONS.find((o) => o.sortBy === value.sortBy && o.order === value.order)?.key ?? 'relevance';
 
-  // Size State
-  const [selectedSize, setSelectedSize] = useState('L');
-  const sizeOptions = ['S', 'M', 'L', 'XL', 'XXL'];
+const parsePrice = (text: string): number | undefined => {
+  const digits = text.replace(/[^0-9]/g, '');
+  return digits ? Number(digits) : undefined;
+};
 
-  // Price Slider State (0 to 1)
-  const [leftThumbPos, setLeftThumbPos] = useState(0);
-  const [rightThumbPos, setRightThumbPos] = useState(1);
-  const minPrice = 0;
-  const maxPrice = 100;
-  
-  // Real prices
-  const currentMinPrice = Math.round(minPrice + leftThumbPos * (maxPrice - minPrice));
-  const currentMaxPrice = Math.round(minPrice + rightThumbPos * (maxPrice - minPrice));
+export const FilterModal: React.FC<FilterModalProps> = ({ visible, value, onClose, onApply }) => {
+  const { colors, isDark } = useTheme();
 
-  // Refs for robust PanResponder interaction (avoids stale closures)
-  const sliderWidthRef = useRef(0);
-  const leftThumbPosRef = useRef(0);
-  const rightThumbPosRef = useRef(1);
-  const leftStartRef = useRef(0);
-  const rightStartRef = useRef(1);
+  const [sortKey, setSortKey] = useState('relevance');
+  const [minText, setMinText] = useState('');
+  const [maxText, setMaxText] = useState('');
+  const [colour, setColour] = useState<string | undefined>(undefined);
+  const [category, setCategory] = useState<string | undefined>(undefined);
+  const { data: colourOptions = [] } = useProductColors();
+  const { data: categoryOptions = [] } = useProductCategories();
 
-  // Sync state back to refs if they ever reset (like when opening modal)
+  // Start from the applied filters every time the sheet opens, so closing without applying discards edits
   useEffect(() => {
-    if (visible) {
-      // Optional: reset to defaults when modal opens, or keep previous state.
-    }
+    if (!visible) return;
+    setSortKey(sortKeyFor(value));
+    setMinText(value.minPrice !== undefined ? String(value.minPrice) : '');
+    setMaxText(value.maxPrice !== undefined ? String(value.maxPrice) : '');
+    setColour(value.color);
+    setCategory(value.category);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const leftPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        leftStartRef.current = leftThumbPosRef.current;
-      },
-      onPanResponderMove: (evt, gestureState) => {
-        if (sliderWidthRef.current === 0) return;
-        const deltaPos = gestureState.dx / sliderWidthRef.current;
-        let newPos = leftStartRef.current + deltaPos;
-        // Clamp between 0 and slightly behind right thumb
-        newPos = Math.max(0, Math.min(newPos, rightThumbPosRef.current - 0.05));
-        leftThumbPosRef.current = newPos;
-        setLeftThumbPos(newPos);
-      },
-    })
-  ).current;
+  const minPrice = parsePrice(minText);
+  const maxPrice = parsePrice(maxText);
+  const priceError =
+    minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice
+      ? 'Minimum price must be less than maximum price.'
+      : null;
 
-  const rightPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        rightStartRef.current = rightThumbPosRef.current;
-      },
-      onPanResponderMove: (evt, gestureState) => {
-        if (sliderWidthRef.current === 0) return;
-        const deltaPos = gestureState.dx / sliderWidthRef.current;
-        let newPos = rightStartRef.current + deltaPos;
-        // Clamp between slightly ahead of left thumb and 1
-        newPos = Math.max(leftThumbPosRef.current + 0.05, Math.min(newPos, 1));
-        rightThumbPosRef.current = newPos;
-        setRightThumbPos(newPos);
-      },
-    })
-  ).current;
+  const handleApply = () => {
+    if (priceError) return;
+    const sort = SORT_OPTIONS.find((o) => o.key === sortKey);
+    onApply({
+      sortBy: sort?.sortBy,
+      order: sort?.order,
+      minPrice: minPrice && minPrice > 0 ? minPrice : undefined,
+      maxPrice,
+      color: colour,
+      category,
+    });
+    onClose();
+  };
+
+  const handleReset = () => {
+    setSortKey('relevance');
+    setMinText('');
+    setMaxText('');
+    setColour(undefined);
+    setCategory(undefined);
+  };
+
+  const chipBorder = isDark ? '#2C2C2E' : '#E5E5E5';
+
+  const renderChip = (key: string, label: string, active: boolean, onPress: () => void) => (
+    <TouchableOpacity
+      key={key}
+      onPress={onPress}
+      style={[
+        styles.chip,
+        { borderColor: active ? colors.text : chipBorder, backgroundColor: active ? colors.text : 'transparent' },
+      ]}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+    >
+      <Text style={[styles.chipText, { color: active ? colors.background : colors.text }]}>{label}</Text>
+    </TouchableOpacity>
+  );
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <View style={styles.overlay}>
-        <View style={styles.content}>
-          <View style={styles.dragHandle} />
-          
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
+        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+        <View style={[styles.content, { backgroundColor: colors.background }]}>
+          <View style={[styles.dragHandle, { backgroundColor: colors.border }]} />
+
           <View style={styles.header}>
-            <Text style={styles.title}>Filters</Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-              <X size={20} color="#000" />
+            <Text style={[styles.title, { color: colors.text }]}>Filters</Text>
+            <TouchableOpacity onPress={onClose} style={styles.closeButton} accessibilityLabel="Close filters">
+              <X size={20} color={colors.text} />
             </TouchableOpacity>
           </View>
-          
-          <View style={styles.headerSeparator} />
 
-          <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-            {/* Sort By Section */}
-            <Text style={styles.sectionTitle}>Sort By</Text>
-            <ScrollView 
-              horizontal 
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.sortOptionsContainer}
-            >
-              {sortOptions.map((option) => {
-                const isActive = sortBy === option;
-                return (
-                  <TouchableOpacity
-                    key={option}
-                    style={[styles.sortChip, isActive && styles.sortChipActive]}
-                    onPress={() => setSortBy(option)}
-                  >
-                    <Text style={[styles.sortChipText, isActive && styles.sortChipTextActive]}>
-                      {option}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+          <View style={[styles.headerSeparator, { backgroundColor: colors.border }]} />
 
-            <View style={styles.sectionSeparator} />
-
-            {/* Price Range Section */}
-            <View style={styles.priceHeader}>
-              <Text style={styles.sectionTitle}>Price</Text>
-              <Text style={styles.priceRangeText}>$ {currentMinPrice} - $ {currentMaxPrice}</Text>
-            </View>
-            
-            {/* Custom Interactive Slider */}
-            <View 
-              style={styles.sliderContainer}
-              onLayout={(e) => {
-                sliderWidthRef.current = e.nativeEvent.layout.width;
-              }}
-            >
-              <View style={styles.sliderTrackBackground} />
-              
-              <View 
-                style={[
-                  styles.sliderTrackActive, 
-                  { 
-                    left: `${leftThumbPos * 100}%`,
-                    width: `${(rightThumbPos - leftThumbPos) * 100}%` 
-                  }
-                ]} 
-              />
-              
-              <View 
-                {...leftPanResponder.panHandlers}
-                hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}
-                style={[styles.sliderThumb, { left: `${leftThumbPos * 100}%`, transform: [{ translateX: -12 }] }]} 
-              />
-              
-              <View 
-                {...rightPanResponder.panHandlers}
-                hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}
-                style={[styles.sliderThumb, { left: `${rightThumbPos * 100}%`, transform: [{ translateX: -12 }] }]} 
-              />
+          <ScrollView style={styles.body} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Sort By</Text>
+            <View style={styles.chipWrap}>
+              {SORT_OPTIONS.map((o) => renderChip(o.key, o.label, sortKey === o.key, () => setSortKey(o.key)))}
             </View>
 
-            <View style={styles.sectionSeparator} />
+            <View style={[styles.sectionSeparator, { backgroundColor: colors.border }]} />
 
-            {/* Size Section (Static Bubbles) */}
-            <View style={styles.sizeSection}>
-              <Text style={styles.sectionTitle}>Size</Text>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Price (₹)</Text>
+            <View style={styles.priceRow}>
+              <View style={[styles.priceInputWrap, { borderColor: priceError ? colors.error : chipBorder }]}>
+                <Text style={[styles.pricePrefix, { color: colors.textSecondary }]}>Min</Text>
+                <TextInput
+                  value={minText}
+                  onChangeText={(t) => setMinText(t.replace(/[^0-9]/g, ''))}
+                  placeholder="0"
+                  placeholderTextColor={colors.inputPlaceholder}
+                  keyboardType="number-pad"
+                  maxLength={7}
+                  style={[styles.priceInput, { color: colors.text }]}
+                />
+              </View>
+              <Text style={[styles.priceDash, { color: colors.textSecondary }]}>–</Text>
+              <View style={[styles.priceInputWrap, { borderColor: priceError ? colors.error : chipBorder }]}>
+                <Text style={[styles.pricePrefix, { color: colors.textSecondary }]}>Max</Text>
+                <TextInput
+                  value={maxText}
+                  onChangeText={(t) => setMaxText(t.replace(/[^0-9]/g, ''))}
+                  placeholder="Any"
+                  placeholderTextColor={colors.inputPlaceholder}
+                  keyboardType="number-pad"
+                  maxLength={7}
+                  style={[styles.priceInput, { color: colors.text }]}
+                />
+              </View>
+            </View>
+            {!!priceError && <Text style={[styles.errorText, { color: colors.error }]}>{priceError}</Text>}
+
+            <View style={[styles.sectionSeparator, { backgroundColor: colors.border }]} />
+
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Colour</Text>
+            <View style={styles.chipWrap}>
+              {renderChip('any', 'Any', !colour, () => setColour(undefined))}
+              {colourOptions.map(({ name }) =>
+                renderChip(name, name.charAt(0).toUpperCase() + name.slice(1), colour?.toLowerCase() === name.toLowerCase(), () => setColour(name))
+              )}
             </View>
 
-            <View style={styles.sizeOptionsContainer}>
-              {sizeOptions.map(size => (
-                <TouchableOpacity 
-                  key={size}
-                  style={[styles.sizeOption, selectedSize === size && styles.sizeOptionActive]}
-                  onPress={() => setSelectedSize(size)}
-                >
-                  <Text style={[styles.sizeOptionText, selectedSize === size && styles.sizeOptionTextActive]}>
-                    {size}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            
-            <View style={styles.sectionSeparator} />
-            
+            {/* Only worth showing once the catalogue has more than one category */}
+            {categoryOptions.length > 1 && (
+              <>
+                <View style={[styles.sectionSeparator, { backgroundColor: colors.border }]} />
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Category</Text>
+                <View style={styles.chipWrap}>
+                  {renderChip('all-categories', 'All', !category, () => setCategory(undefined))}
+                  {categoryOptions.map(({ name }) =>
+                    renderChip(name, name.replace(/_/g, ' '), category === name, () => setCategory(name))
+                  )}
+                </View>
+              </>
+            )}
+
+            <View style={styles.bodyBottomSpace} />
           </ScrollView>
 
           <View style={styles.footer}>
-            <TouchableOpacity 
-              style={styles.applyButton}
-              onPress={() => {
-                onApply({ sortBy, minPrice: currentMinPrice, maxPrice: currentMaxPrice, size: selectedSize });
-                onClose();
-              }}
+            <TouchableOpacity
+              style={[styles.resetButton, { borderColor: colors.text }]}
+              onPress={handleReset}
               activeOpacity={0.8}
             >
-              <Text style={styles.applyButtonText}>Apply Filters</Text>
+              <Text style={[styles.resetButtonText, { color: colors.text }]}>Reset</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.applyButton, { backgroundColor: priceError ? colors.border : colors.text }]}
+              onPress={handleApply}
+              disabled={!!priceError}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.applyButtonText, { color: priceError ? colors.textSecondary : colors.background }]}>
+                Apply Filters
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -213,17 +230,18 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
+  backdrop: {
+    flex: 1,
+  },
   content: {
-    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    maxHeight: '85%', // Allows it to be smaller if content fits, but scrolls if needed
+    maxHeight: '85%',
   },
   dragHandle: {
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#E5E5E5',
     alignSelf: 'center',
     marginTop: 12,
   },
@@ -237,13 +255,11 @@ const styles = StyleSheet.create({
   headerSeparator: {
     width: '90%',
     height: 1,
-    backgroundColor: '#F0F0F0',
     alignSelf: 'center',
   },
   title: {
     fontSize: 20,
-    fontFamily: 'Inter_600Medium',
-    color: '#000',
+    fontFamily: 'Inter_600SemiBold',
   },
   closeButton: {
     padding: 4,
@@ -252,142 +268,95 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: 24,
   },
+  bodyBottomSpace: {
+    height: 16,
+  },
   sectionTitle: {
     fontSize: 15,
-    fontFamily: 'Inter_600Medium',
-    color: '#000',
-    marginBottom: 0,
+    fontFamily: 'Inter_600SemiBold',
+    marginBottom: 14,
   },
-  sortOptionsContainer: {
+  chipWrap: {
     flexDirection: 'row',
-    gap: 12,
-    marginTop: 16,
+    flexWrap: 'wrap',
+    gap: 10,
   },
-  sortChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E5E5E5',
-    backgroundColor: '#FFFFFF',
   },
-  sortChipActive: {
-    backgroundColor: '#111111',
-    borderColor: '#111111',
-  },
-  sortChipText: {
-    fontSize: 14,
+  chipText: {
+    fontSize: 13,
     fontFamily: 'Inter_500Medium',
-    color: '#111111',
-  },
-  sortChipTextActive: {
-    color: '#FFFFFF',
   },
   sectionSeparator: {
     height: 1,
-    backgroundColor: '#F0F0F0',
     marginVertical: 24,
   },
-  priceHeader: {
+  priceRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
+    gap: 10,
   },
-  priceRangeText: {
-    fontSize: 14,
-    fontFamily: 'Inter_400Regular',
-    color: '#888',
-  },
-  sliderContainer: {
-    height: 30,
-    justifyContent: 'center',
-    position: 'relative',
-    marginHorizontal: 10,
-  },
-  sliderTrackBackground: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 4,
-    backgroundColor: '#E5E5E5',
-    borderRadius: 2,
-  },
-  sliderTrackActive: {
-    position: 'absolute',
-    height: 4,
-    backgroundColor: '#111111',
-    borderRadius: 2,
-  },
-  sliderThumb: {
-    position: 'absolute',
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
+  priceInputWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E5E5E5',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 46,
   },
-  sizeSection: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  sizeDropdown: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-  },
-  sizeDropdownText: {
-    fontSize: 14,
-    fontFamily: 'Inter_400Regular',
-    color: '#666',
-  },
-  sizeOptionsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginTop: 12,
-  },
-  sizeOption: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#E5E5E5',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  sizeOptionActive: {
-    backgroundColor: '#111111',
-    borderColor: '#111111',
-  },
-  sizeOptionText: {
-    fontSize: 14,
+  pricePrefix: {
+    fontSize: 12,
     fontFamily: 'Inter_500Medium',
-    color: '#111111',
+    marginRight: 8,
   },
-  sizeOptionTextActive: {
-    color: '#FFFFFF',
+  priceInput: {
+    flex: 1,
+    fontSize: 15,
+    fontFamily: 'Inter_500Medium',
+    height: '100%',
+  },
+  priceDash: {
+    fontSize: 16,
+  },
+  errorText: {
+    fontSize: 12,
+    fontFamily: 'Inter_500Medium',
+    marginTop: 8,
   },
   footer: {
+    flexDirection: 'row',
+    gap: 12,
     padding: 24,
     paddingTop: 12,
     paddingBottom: 36,
   },
-  applyButton: {
+  resetButton: {
+    flex: 1,
     height: 54,
     borderRadius: 12,
-    backgroundColor: '#111111',
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  resetButtonText: {
+    fontSize: 16,
+    fontFamily: 'Inter_600SemiBold',
+  },
+  applyButton: {
+    flex: 2,
+    height: 54,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
   applyButtonText: {
     fontSize: 16,
-    fontFamily: 'Inter_600Medium',
-    color: '#FFFFFF',
+    fontFamily: 'Inter_600SemiBold',
   },
 });
 

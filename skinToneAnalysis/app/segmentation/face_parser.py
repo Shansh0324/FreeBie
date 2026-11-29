@@ -26,6 +26,9 @@ class FaceParser:
         self.model = get_bisenet_model(num_classes=19, weights_path=settings.BISENET_WEIGHTS_PATH)
         self.model.to(self.device)
         self.model.eval()
+        self.weights_loaded = getattr(self.model, 'weights_loaded', False)
+        if not self.weights_loaded:
+            log.warning("BiSeNet weights unavailable; skin masks will come from face landmarks instead.")
         
         # Transform for input image
         self.transform = transforms.Compose([
@@ -36,6 +39,30 @@ class FaceParser:
         # Define valid skin classes (skin, nose)
         # We explicitly exclude hair(17), eyes(4,5), brows(2,3), lips(12,13), background(0)
         self.valid_skin_classes = [1, 10]
+
+    # MediaPipe Face Mesh landmarks at the centre of each sampled skin patch, with the patch radius
+    # as a fraction of face width. Cheeks and mid-forehead avoid eyes, brows, lips, and beard.
+    SKIN_PATCHES = [
+        (50, 0.07),   # left cheek
+        (280, 0.07),  # right cheek
+        (205, 0.05),  # left lower cheek
+        (425, 0.05),  # right lower cheek
+        (151, 0.05),  # mid forehead
+    ]
+
+    def landmark_skin_mask(self, image: np.ndarray, landmarks, bbox: Dict[str, int]) -> np.ndarray:
+        """
+        Builds a skin mask from cheek and forehead patches located by face landmarks.
+        Used when BiSeNet weights are unavailable.
+        """
+        h, w = image.shape[:2]
+        face_width = max(1, bbox["x_max"] - bbox["x_min"])
+        mask = np.zeros((h, w), dtype=np.uint8)
+        for index, radius_ratio in self.SKIN_PATCHES:
+            point = landmarks.landmark[index]
+            center = (int(point.x * w), int(point.y * h))
+            cv2.circle(mask, center, max(2, int(face_width * radius_ratio)), 255, -1)
+        return mask
 
     def parse(self, image: np.ndarray, bbox: Optional[Dict[str, int]] = None) -> np.ndarray:
         """

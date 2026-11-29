@@ -27,7 +27,38 @@ export default function SearchScreen() {
     isLoading: isSearching,
     error,
     refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    totalResults,
   } = useSearchProducts(debouncedQuery);
+
+  const loadMore = () => {
+    if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) {
+      fetchNextPage();
+    }
+  };
+
+  const renderFooter = () => {
+    if (isFetchingNextPage) {
+      return (
+        <View style={styles.footer}>
+          <ActivityIndicator size="small" color={colors.text} />
+        </View>
+      );
+    }
+    if (isFetchNextPageError) {
+      return (
+        <TouchableOpacity style={styles.footer} onPress={() => fetchNextPage()}>
+          <Text style={[styles.footerText, { color: colors.textSecondary }]}>
+            Couldn't load more results. Tap to retry.
+          </Text>
+        </TouchableOpacity>
+      );
+    }
+    return null;
+  };
 
 
 
@@ -46,7 +77,7 @@ export default function SearchScreen() {
       );
     }
 
-    if (error) {
+    if (error && results.length === 0) {
       return (
         <EmptyState
           title="Search Failed"
@@ -115,6 +146,17 @@ export default function SearchScreen() {
         renderItem={({ item }) => <SearchResultItem product={item as any} />}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.5}
+        ListHeaderComponent={
+          totalResults > 0 ? (
+            <Text style={[styles.resultCount, { color: colors.textSecondary }]}>
+              {totalResults} {totalResults === 1 ? 'result' : 'results'}
+            </Text>
+          ) : null
+        }
+        ListFooterComponent={renderFooter}
       />
     );
   };
@@ -183,5 +225,18 @@ const styles = StyleSheet.create({
   listContent: {
     paddingTop: 16,
     paddingBottom: 24,
+  },
+  resultCount: {
+    marginHorizontal: 24,
+    fontSize: 12,
+    fontFamily: 'Inter_500Medium',
+  },
+  footer: {
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  footerText: {
+    fontSize: 13,
+    fontFamily: 'Inter_500Medium',
   },
 });

@@ -1,49 +1,46 @@
 import mongoose from 'mongoose';
 import config from './app';
 
-// Create a cached connection object on the global scope
-// to prevent multiple connections during hot-reloads or serverless invocations.
-let cached = (global as any).mongoose;
+const MAX_CONNECT_ATTEMPTS = 5;
+const RETRY_DELAY_MS = 5000;
 
-if (!cached) {
-  cached = (global as any).mongoose = { conn: null, promise: null };
-}
-
+/**
+ * Connects to MongoDB, retrying a few times on startup. Throws if it still can't connect,
+ * so the server never starts accepting requests without a database.
+ */
 export const connectDatabase = async (): Promise<void> => {
-  if (cached.conn) {
-    console.log('[Database] Using cached connection');
-    return;
-  }
+  mongoose.set('strictQuery', true);
 
-  if (!cached.promise) {
-    const options: mongoose.ConnectOptions = {
-      autoIndex: true, // Build indexes
-      maxPoolSize: 10, // Maintain up to 10 socket connections
-      serverSelectionTimeoutMS: 5000, // Timeout after 5s instead of hanging
-      socketTimeoutMS: 45000, // Close sockets after 45s of inactivity
-    };
-
-    mongoose.set('strictQuery', true);
-    console.log('[Database] Creating new connection...');
-    cached.promise = mongoose.connect(config.mongoUri, options).then((mongooseInstance) => {
-      return mongooseInstance;
-    });
-  }
-
-  try {
-    cached.conn = await cached.promise;
-    console.log('[Database] Connected successfully');
-  } catch (error) {
-    console.error('[Database Error] Connection failed. Retrying in 5 seconds...', error);
-    cached.promise = null;
-    setTimeout(connectDatabase, 5000);
+  for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS; attempt++) {
+    try {
+      await mongoose.connect(config.mongoUri, {
+        // Index builds are expensive on large collections; build them in development only
+        autoIndex: !config.isProduction,
+        maxPoolSize: 10,
+        serverSelectionTimeoutMS: 5000,
+        socketTimeoutMS: 45000,
+      });
+      console.log('[Database] Connected successfully');
+      return;
+    } catch (error) {
+      console.error(`[Database Error] Connection attempt ${attempt}/${MAX_CONNECT_ATTEMPTS} failed:`, (error as Error).message);
+      if (attempt === MAX_CONNECT_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
   }
 };
 
+export const disconnectDatabase = async (): Promise<void> => {
+  await mongoose.connection.close(false);
+};
+
+// The driver reconnects on its own after the initial connection; these only log state changes
 mongoose.connection.on('disconnected', () => {
-  console.warn('[Database Warning] MongoDB disconnected! Attempting to reconnect...');
-  cached.conn = null;
-  cached.promise = null;
+  console.warn('[Database Warning] MongoDB disconnected.');
+});
+
+mongoose.connection.on('reconnected', () => {
+  console.log('[Database] MongoDB reconnected.');
 });
 
 mongoose.connection.on('error', (err) => {

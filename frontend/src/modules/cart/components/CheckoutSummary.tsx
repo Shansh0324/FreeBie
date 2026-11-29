@@ -2,65 +2,60 @@ import React from 'react';
 import { View, Text, StyleSheet, Dimensions, Platform } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { 
-  useSharedValue, 
-  useAnimatedStyle, 
-  withSpring, 
-  withTiming, 
-  interpolate, 
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  interpolate,
   Extrapolation,
-  runOnJS
+  runOnJS,
 } from 'react-native-reanimated';
 import { formatCurrency } from '../../../utils/formatters';
 import useTheme from '../../../hooks/useTheme';
 
-const { width, height } = Dimensions.get('window');
+const { width } = Dimensions.get('window');
 
-// Define spring configurations for a premium, Apple-like feel
 const SPRING_CONFIG = {
   damping: 20,
   stiffness: 150,
   mass: 1,
   overshootClamping: false,
-  restDisplacementThreshold: 0.01,
-  restSpeedThreshold: 0.01,
 };
 
-// Sizes
 const MAX_WIDTH = width;
 const MIN_WIDTH = 64;
-const MAX_HEIGHT = 260; // Approximate expanded height
+const BASE_HEIGHT = 244;
+const NOTICE_HEIGHT = 36;
 const MIN_HEIGHT = 62;
 const PADDING_BOTTOM = Platform.OS === 'ios' ? 24 : 16;
-// Minimized position offsets (above the tab bar which is around 84px high)
-const MIN_BOTTOM_OFFSET = 20; // Increased to move vertically above
+const MIN_BOTTOM_OFFSET = 20;
 const MIN_RIGHT_OFFSET = 16;
 
 interface CheckoutSummaryProps {
-  totalAmount: number;
-  vat: number;
-  shippingFee: number;
-  grandTotal: number;
+  subtotal: number;
+  itemCount: number;
   onCheckout: () => void;
+  /** Blocks checkout (e.g. out-of-stock lines or a request in flight) */
+  disabled?: boolean;
+  /** Why checkout is blocked, shown above the button */
+  notice?: string | null;
 }
 
 export const CheckoutSummary: React.FC<CheckoutSummaryProps> = ({
-  totalAmount,
-  vat,
-  shippingFee,
-  grandTotal,
-  onCheckout
+  subtotal,
+  itemCount,
+  onCheckout,
+  disabled = false,
+  notice,
 }) => {
   const { colors } = useTheme();
+  const maxHeight = BASE_HEIGHT + (notice ? NOTICE_HEIGHT : 0);
 
   // 0 = fully expanded, 1 = fully minimized
   const progress = useSharedValue(0);
-  // Track vertical swipe gesture
-  const translationY = useSharedValue(0);
 
   const handleCheckout = () => {
-    // Only allow checkout if expanded
-    if (progress.value === 0) {
+    if (progress.value === 0 && !disabled) {
       onCheckout();
     }
   };
@@ -71,110 +66,103 @@ export const CheckoutSummary: React.FC<CheckoutSummaryProps> = ({
 
   const panGesture = Gesture.Pan()
     .onChange((event) => {
-      // Only handle downward swipes when expanded
       if (progress.value === 0 && event.translationY > 0) {
-        // Map translation to progress (0 to 1) based on an arbitrary threshold (e.g., 100px)
-        const p = Math.min(event.translationY / 150, 1);
-        progress.value = p;
+        progress.value = Math.min(event.translationY / 150, 1);
       }
     })
     .onEnd((event) => {
       if (event.translationY > 50 || event.velocityY > 500) {
-        // Complete the minimization
         progress.value = withSpring(1, SPRING_CONFIG);
       } else {
-        // Snap back to expanded
         progress.value = withSpring(0, SPRING_CONFIG);
       }
     });
 
-  const tapGesture = Gesture.Tap()
-    .onStart(() => {
-      if (progress.value === 1) {
-        runOnJS(expandPanel)();
-      }
-    });
+  const tapGesture = Gesture.Tap().onStart(() => {
+    if (progress.value === 1) {
+      runOnJS(expandPanel)();
+    }
+  });
 
   const composedGesture = Gesture.Race(panGesture, tapGesture);
 
-  const containerStyle = useAnimatedStyle(() => {
-    return {
-      width: interpolate(progress.value, [0, 1], [MAX_WIDTH, MIN_WIDTH], Extrapolation.CLAMP),
-      height: interpolate(progress.value, [0, 1], [MAX_HEIGHT, MIN_HEIGHT], Extrapolation.CLAMP),
-      borderRadius: interpolate(progress.value, [0, 1], [24, MIN_WIDTH / 2], Extrapolation.CLAMP),
-      bottom: interpolate(progress.value, [0, 1], [0, MIN_BOTTOM_OFFSET], Extrapolation.CLAMP),
-      right: interpolate(progress.value, [0, 1], [0, MIN_RIGHT_OFFSET], Extrapolation.CLAMP),
-      shadowOpacity: interpolate(progress.value, [0, 1], [0.05, 0.15], Extrapolation.CLAMP),
-      shadowRadius: interpolate(progress.value, [0, 1], [12, 16], Extrapolation.CLAMP),
-      elevation: interpolate(progress.value, [0, 1], [10, 8], Extrapolation.CLAMP),
-      borderWidth: interpolate(progress.value, [0, 1], [1.2, 0], Extrapolation.CLAMP),
-      borderBottomWidth: 0,
-      borderColor: colors.border,
-    };
-  });
+  const containerStyle = useAnimatedStyle(() => ({
+    width: interpolate(progress.value, [0, 1], [MAX_WIDTH, MIN_WIDTH], Extrapolation.CLAMP),
+    height: interpolate(progress.value, [0, 1], [maxHeight, MIN_HEIGHT], Extrapolation.CLAMP),
+    borderRadius: interpolate(progress.value, [0, 1], [24, MIN_WIDTH / 2], Extrapolation.CLAMP),
+    bottom: interpolate(progress.value, [0, 1], [0, MIN_BOTTOM_OFFSET], Extrapolation.CLAMP),
+    right: interpolate(progress.value, [0, 1], [0, MIN_RIGHT_OFFSET], Extrapolation.CLAMP),
+    shadowOpacity: interpolate(progress.value, [0, 1], [0.05, 0.15], Extrapolation.CLAMP),
+    shadowRadius: interpolate(progress.value, [0, 1], [12, 16], Extrapolation.CLAMP),
+    elevation: interpolate(progress.value, [0, 1], [10, 8], Extrapolation.CLAMP),
+    borderWidth: interpolate(progress.value, [0, 1], [1.2, 0], Extrapolation.CLAMP),
+    borderBottomWidth: 0,
+    borderColor: colors.border,
+  }));
 
-  const contentOpacityStyle = useAnimatedStyle(() => {
-    return {
-      opacity: interpolate(progress.value, [0, 0.5], [1, 0], Extrapolation.CLAMP),
-      pointerEvents: progress.value > 0.5 ? 'none' : 'auto',
-    };
-  });
+  const contentOpacityStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, 0.5], [1, 0], Extrapolation.CLAMP),
+    pointerEvents: progress.value > 0.5 ? 'none' : 'auto',
+  }));
 
-  const bubbleIconOpacityStyle = useAnimatedStyle(() => {
-    return {
-      opacity: interpolate(progress.value, [0.5, 1], [0, 1], Extrapolation.CLAMP),
-    };
-  });
+  const bubbleIconOpacityStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0.5, 1], [0, 1], Extrapolation.CLAMP),
+  }));
 
   return (
     <GestureDetector gesture={composedGesture}>
-      <Animated.View style={[
-        styles.container, 
-        { backgroundColor: colors.surfaceElevated },
-        containerStyle
-      ]}>
-        
-        {/* Expanded Content */}
-        <Animated.View style={[styles.contentContainer, contentOpacityStyle]}>
-          {/* Subtle Pull Indicator */}
+      <Animated.View style={[styles.container, { backgroundColor: colors.surfaceElevated }, containerStyle]}>
+        <Animated.View style={[styles.contentContainer, { height: maxHeight }, contentOpacityStyle]}>
           <View style={styles.pullIndicatorContainer}>
             <View style={[styles.pullIndicator, { backgroundColor: colors.border }]} />
           </View>
 
           <View style={styles.summaryRow}>
-            <Text style={[styles.summaryText, { color: colors.textSecondary }]}>Sub-total</Text>
-            <Text style={[styles.summaryValue, { color: colors.text }]}>{formatCurrency(totalAmount)}</Text>
+            <Text style={[styles.summaryText, { color: colors.textSecondary }]}>
+              Sub-total ({itemCount} {itemCount === 1 ? 'item' : 'items'})
+            </Text>
+            <Text style={[styles.summaryValue, { color: colors.text }]}>{formatCurrency(subtotal)}</Text>
           </View>
           <View style={styles.summaryRow}>
-            <Text style={[styles.summaryText, { color: colors.textSecondary }]}>VAT (%)</Text>
-            <Text style={[styles.summaryValue, { color: colors.text }]}>{formatCurrency(vat)}</Text>
-          </View>
-          <View style={styles.summaryRow}>
-            <Text style={[styles.summaryText, { color: colors.textSecondary }]}>Shipping fee</Text>
-            <Text style={[styles.summaryValue, { color: colors.text }]}>{formatCurrency(shippingFee)}</Text>
+            <Text style={[styles.summaryText, { color: colors.textSecondary }]}>Delivery</Text>
+            <Text style={[styles.summaryValue, { color: colors.success }]}>Free</Text>
           </View>
 
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
           <View style={styles.summaryRow}>
             <Text style={[styles.summaryText, { color: colors.text }]}>Total</Text>
-            <Text style={[styles.totalValue, { color: colors.text }]}>{formatCurrency(grandTotal)}</Text>
+            <Text style={[styles.totalValue, { color: colors.text }]}>{formatCurrency(subtotal)}</Text>
           </View>
 
-          <Animated.View style={contentOpacityStyle}>
-            <GestureDetector gesture={Gesture.Tap().onEnd(() => runOnJS(handleCheckout)())}>
-              <Animated.View style={[styles.checkoutButton, { backgroundColor: '#181a1aff' }]}>
-                <Text style={styles.checkoutButtonText}>Go To Checkout</Text>
-              </Animated.View>
-            </GestureDetector>
-          </Animated.View>
+          {!!notice && (
+            <View style={styles.noticeRow}>
+              <Feather name="alert-circle" size={14} color={colors.error} />
+              <Text style={[styles.noticeText, { color: colors.error }]} numberOfLines={2}>
+                {notice}
+              </Text>
+            </View>
+          )}
+
+          <GestureDetector gesture={Gesture.Tap().onEnd(() => runOnJS(handleCheckout)())}>
+            <Animated.View
+              style={[
+                styles.checkoutButton,
+                { backgroundColor: disabled ? colors.border : colors.text },
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ disabled }}
+            >
+              <Text style={[styles.checkoutButtonText, { color: disabled ? colors.textSecondary : colors.background }]}>
+                Checkout
+              </Text>
+            </Animated.View>
+          </GestureDetector>
         </Animated.View>
 
-        {/* Minimized Bubble Content */}
         <Animated.View style={[styles.bubbleContainer, bubbleIconOpacityStyle]}>
           <Feather name="shopping-bag" size={24} color={colors.text} />
         </Animated.View>
-
       </Animated.View>
     </GestureDetector>
   );
@@ -192,7 +180,6 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: PADDING_BOTTOM,
     width: MAX_WIDTH,
-    height: MAX_HEIGHT,
     position: 'absolute',
     top: 0,
     left: 0,
@@ -229,19 +216,29 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: 'Inter_700Bold',
   },
+  noticeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: NOTICE_HEIGHT - 8,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: 'Inter_500Medium',
+  },
   checkoutButton: {
-    width: "100%",
+    width: '100%',
     borderRadius: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
     paddingVertical: 18,
   },
   checkoutButtonText: {
-    color: "#FFFFFF",
     fontSize: 16,
-    fontFamily: "Inter_500Medium",
+    fontFamily: 'Inter_500Medium',
   },
   bubbleContainer: {
     position: 'absolute',
@@ -251,7 +248,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     top: 0,
     left: 0,
-  }
+  },
 });
 
 export default CheckoutSummary;

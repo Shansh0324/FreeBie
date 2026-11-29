@@ -1,30 +1,66 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Platform, Dimensions } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Linking,
+  Keyboard,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Speech from 'expo-speech';
-import { Audio } from 'expo-av';
-import { useIsFocused } from '@react-navigation/native';
+import { setAudioModeAsync } from 'expo-audio';
+import { useIsFocused } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
 import axios from 'axios';
 import { WebView } from 'react-native-webview';
 import Svg, { Path, Circle, Line } from 'react-native-svg';
 import { StatusBar } from 'expo-status-bar';
 import { useCameraPermissions } from 'expo-camera';
-import Constants from 'expo-constants';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { MEASUREMENT_API_URL } from '../src/config/api';
+import { profileService } from '../src/api/services/profile.service';
+import { getErrorMessage } from '../src/utils/errorHandler';
 
-type Phase = 'intro' | 'countdown' | 'front_capture' | 'left_capture' | 'right_capture' | 'analyzing';
+type Phase = 'height' | 'intro' | 'countdown' | 'front_capture' | 'left_capture' | 'right_capture' | 'analyzing';
 type StatusColor = '#10B981' | '#F59E0B' | '#EF4444';
 
-// Use Expo's debuggerHost to get the dev machine IP dynamically
-const getDevServerHost = (): string => {
-  const debuggerHost = Constants.expoConfig?.hostUri || Constants.manifest2?.extra?.expoGo?.debuggerHost || '';
-  const host = debuggerHost.split(':')[0];
-  if (host) return host;
-  // fallback
-  return Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
+const MIN_HEIGHT_CM = 120;
+const MAX_HEIGHT_CM = 230;
+
+/** Response of the measurement service's POST /measurements */
+type MeasurementResult = {
+  measurements: Record<string, number>;
+  body_type?: string;
+  recommended_sizes?: Record<string, string>;
+  confidence?: number;
+};
+
+const describeMeasurementError = (error: unknown): string => {
+  if (axios.isAxiosError(error)) {
+    if (error.code === 'ECONNABORTED') {
+      return 'The analysis took too long. Please try again.';
+    }
+    if (!error.response) {
+      const hint = __DEV__ ? `\n\nDev: check that the measurement service is running at ${MEASUREMENT_API_URL}.` : '';
+      return `The measurement service is unavailable right now. Please try again later.${hint}`;
+    }
+    if (error.response.status === 400 || error.response.status === 422) {
+      const detail = (error.response.data as any)?.detail;
+      const reason = typeof detail === 'string' && detail ? ` (${detail})` : '';
+      return `We couldn't measure you from this scan${reason}. Make sure your whole body is visible and well lit, then try again.`;
+    }
+    return 'The measurement service ran into a problem. Please try again later.';
+  }
+  return 'Something went wrong while analyzing your scan. Please try again.';
 };
 
 const MEDIA_PIPE_HTML = `
@@ -133,13 +169,18 @@ const MEDIA_PIPE_HTML = `
 
 export default function MeasurementCameraScreen() {
   const router = useRouter();
-  const { conversationId } = useLocalSearchParams();
+  const params = useLocalSearchParams<{ conversationId?: string }>();
+  const conversationId = typeof params.conversationId === 'string' ? params.conversationId : '';
 
   const [permission, requestPermission] = useCameraPermissions();
 
   const insets = useSafeAreaInsets();
   const webviewRef = useRef<WebView>(null);
-  const [phase, setPhase] = useState<Phase>('intro');
+  const [phase, setPhase] = useState<Phase>('height');
+  const [heightInput, setHeightInput] = useState('');
+  const [heightError, setHeightError] = useState<string | null>(null);
+  const [heightCm, setHeightCm] = useState<number | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [livePose, setLivePose] = useState<any>(null);
 
@@ -154,8 +195,20 @@ export default function MeasurementCameraScreen() {
   const smoothedScoreRef = useRef<number>(0);
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoTriggerRef = useRef<boolean>(false);
-  const phaseRef = useRef<Phase>('intro');
+  const phaseRef = useRef<Phase>('height');
   const smoothedPoseRef = useRef<any>(null); // EMA-smoothed landmarks
+  const mountedRef = useRef(true);
+  const heightCmRef = useRef<number | null>(null);
+  heightCmRef.current = heightCm;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+      Speech.stop();
+    };
+  }, []);
 
   // Keep phaseRef in sync
   useEffect(() => { phaseRef.current = phase; }, [phase]);
@@ -166,11 +219,13 @@ export default function MeasurementCameraScreen() {
 
   // Initialize Audio mode to ensure Speech plays even if the hardware silent switch is on
   useEffect(() => {
-    Audio.setAudioModeAsync({
-      playsInSilentModeIOS: true,
-      staysActiveInBackground: false,
-      shouldDuckAndroid: true,
-    }).catch(console.error);
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+      interruptionMode: 'duckOthers',
+    }).catch(() => {
+      // Speech still works; it just follows the silent switch
+    });
   }, []);
 
   const speak = useCallback((text: string, force = false): Promise<void> => {
@@ -201,13 +256,13 @@ export default function MeasurementCameraScreen() {
   // Speak the intro prompt once camera is ready and permission is granted
   const isFocused = useIsFocused();
   useEffect(() => {
-    if (permission?.granted && isFocused && phase === 'intro') {
+    if (permission?.granted && isFocused && phase === 'intro' && !scanError) {
       const timer = setTimeout(() => {
         speak('Please stand in front of the camera with your full body visible. Keep your arms by your side.', true);
       }, 2000);
       return () => clearTimeout(timer);
     }
-  }, [speak, permission?.granted, isFocused, phase]);
+  }, [speak, permission?.granted, isFocused, phase, scanError]);
 
   const delay = (ms: number) => new Promise(res => setTimeout(res, ms));
 
@@ -270,7 +325,7 @@ export default function MeasurementCameraScreen() {
 
   // ─── Live Pose Analysis Effect ───
   useEffect(() => {
-    if (phase !== 'intro' && phase !== 'countdown') return;
+    if ((phase !== 'intro' && phase !== 'countdown') || scanError) return;
     const result = analyzePose(livePose);
 
     // EMA Smoothing (alpha = 0.3) for responsive yet smooth score transitions
@@ -296,7 +351,7 @@ export default function MeasurementCameraScreen() {
     if (finalScore < 80 && phase === 'countdown') {
       cancelCountdown();
     }
-  }, [livePose, phase]);
+  }, [livePose, phase, scanError]);
 
   // ─── Countdown Logic ───
   const startCountdown = () => {
@@ -306,6 +361,10 @@ export default function MeasurementCameraScreen() {
 
     let sec = 5;
     countdownTimerRef.current = setInterval(() => {
+      if (!mountedRef.current) {
+        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+        return;
+      }
       sec--;
       if (sec <= 0) {
         if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
@@ -335,30 +394,73 @@ export default function MeasurementCameraScreen() {
 
   // ─── Capture Sequence ───
   const beginCaptureSequence = async () => {
+    base64s.current = { front: null, left: null, right: null };
+
     setPhase('front_capture');
     setStatusColor('#10B981');
     setFeedbackText('Capturing front view...');
     await speak('Capturing front view. Hold still.', true);
     await delay(1500);
+    if (!mountedRef.current) return;
     await captureFrame('front');
+    if (!mountedRef.current) return;
 
     setPhase('left_capture');
     setStatusColor('#F59E0B');
     setFeedbackText('Turn to your left side.');
     await speak('Now, turn to your left side and hold still.', true);
     await delay(4000);
+    if (!mountedRef.current) return;
     await captureFrame('left');
+    if (!mountedRef.current) return;
 
     setPhase('right_capture');
     setStatusColor('#F59E0B');
     setFeedbackText('Turn to your right side.');
     await speak('Finally, turn to your right side and hold still.', true);
     await delay(4000);
+    if (!mountedRef.current) return;
     await captureFrame('right');
+    if (!mountedRef.current) return;
 
     setPhase('analyzing');
     await speak('Capture complete. Analyzing your measurements.', true);
+    if (!mountedRef.current) return;
     await submitMeasurements();
+  };
+
+  const failScan = (message: string) => {
+    if (!mountedRef.current) return;
+    Speech.stop();
+    setIsLoading(false);
+    setScanError(message);
+  };
+
+  const restartScan = () => {
+    base64s.current = { front: null, left: null, right: null };
+    autoTriggerRef.current = false;
+    smoothedScoreRef.current = 0;
+    setScore(0);
+    setCountdown(null);
+    setScanError(null);
+    setFeedbackText('Initializing AI Tracking...');
+    setPhase('intro');
+  };
+
+  const confirmHeight = () => {
+    const value = Number(heightInput.replace(',', '.').trim());
+    if (!heightInput.trim() || !Number.isFinite(value)) {
+      setHeightError('Enter your height in centimetres.');
+      return;
+    }
+    if (value < MIN_HEIGHT_CM || value > MAX_HEIGHT_CM) {
+      setHeightError(`Height must be between ${MIN_HEIGHT_CM} and ${MAX_HEIGHT_CM} cm.`);
+      return;
+    }
+    Keyboard.dismiss();
+    setHeightError(null);
+    setHeightCm(Math.round(value * 10) / 10);
+    setPhase('intro');
   };
 
   const captureFrame = async (target: 'front' | 'left' | 'right') => {
@@ -376,46 +478,66 @@ export default function MeasurementCameraScreen() {
   };
 
   const submitMeasurements = async () => {
+    const { front, left, right } = base64s.current;
+    const height = heightCmRef.current;
+    if (!front || !left || !right) {
+      failScan("We couldn't capture all three views. Please try again.");
+      return;
+    }
+    if (!height) {
+      failScan('Enter your height before scanning.');
+      return;
+    }
+
     setIsLoading(true);
     try {
-      const host = getDevServerHost();
-      const API_URL = `http://${host}:8001/api/v1/measurements`;
-
-      const response = await axios.post(API_URL, {
-        height_cm: 0.0,
-        scan_id: `scan_${Date.now()}`,
-        front_frame: base64s.current.front || '',
-        left_frame: base64s.current.left || '',
-        right_frame: base64s.current.right || ''
-      }, { timeout: 30000 });
+      // The measurement service is separate from the FreeBie API: plain axios, never the app's token
+      const response = await axios.post<MeasurementResult>(
+        `${MEASUREMENT_API_URL}/measurements`,
+        {
+          height_cm: height,
+          scan_id: `scan_${Date.now()}`,
+          front_frame: front,
+          left_frame: left,
+          right_frame: right,
+        },
+        { timeout: 60000 }
+      );
 
       const result = response.data;
-      // result = { measurements: {...}, body_type: "...", recommended_sizes: {...}, confidence: 0.x }
+      if (!result || typeof result.measurements !== 'object' || !result.measurements) {
+        failScan('The measurement service returned an unexpected response. Please try again.');
+        return;
+      }
 
-      // Build the object that measurement-details.tsx expects
-      const detailsPayload = {
-        raw_measurements: result.measurements,
-        recommended_sizes: result.recommended_sizes,
+      const scan = {
+        measurements: result.measurements,
+        recommended_sizes: result.recommended_sizes ?? {},
         body_type: result.body_type,
         confidence: result.confidence,
       };
 
       try {
-        await axios.post(`http://${host}:5000/api/v1/freebie/chat/measurement/callback`, {
-          measurements: result.recommended_sizes,
-          conversationId: conversationId || null
-        }, { timeout: 15000 });
-      } catch (err) { /* callback is optional */ }
+        await profileService.saveMeasurements({ ...scan, height_cm: height });
+      } catch (saveError) {
+        Alert.alert(
+          'Measurements not saved',
+          `Your results are ready, but they couldn't be saved to your profile. ${getErrorMessage(saveError)}`
+        );
+      }
 
+      if (!mountedRef.current) return;
       router.replace({
         pathname: '/measurement-details',
-        params: { data: JSON.stringify(detailsPayload), conversationId: conversationId as string }
+        params: {
+          data: JSON.stringify({ raw_measurements: scan.measurements, ...scan, height_cm: height }),
+          conversationId,
+        },
       });
-    } catch (e: any) {
-      console.error('Measurement Error:', e?.message || e);
-      Alert.alert('Analysis Failed', `Could not reach the measurement server.\n\nMake sure your phone and computer are on the same WiFi network and the aiMeasurementSystem is running on port 8001.\n\nError: ${e?.message || 'Unknown'}`);
+    } catch (e) {
+      failScan(describeMeasurementError(e));
     } finally {
-      setIsLoading(false);
+      if (mountedRef.current) setIsLoading(false);
     }
   };
 
@@ -442,6 +564,8 @@ export default function MeasurementCameraScreen() {
           smoothedPoseRef.current = raw;
           setLivePose(raw);
         }
+      } else if (parsed.type === 'error') {
+        failScan("The camera couldn't start. Check your internet connection and try again.");
       } else if (parsed.type === 'capture') {
         const b64 = parsed.data.split(',')[1];
         const currentPhase = phaseRef.current;
@@ -458,12 +582,72 @@ export default function MeasurementCameraScreen() {
   }
 
   if (!permission.granted) {
+    const canAsk = permission.canAskAgain !== false;
     return (
-      <View style={[styles.fullScreen, { justifyContent: 'center', alignItems: 'center', padding: 30 }]}>
-        <Text style={{ color: '#FFF', fontSize: 18, marginBottom: 20, textAlign: 'center' }}>Camera permission is required for body measurements.</Text>
-        <TouchableOpacity style={styles.readyBtn} onPress={requestPermission}>
-          <Text style={styles.readyBtnText}>Grant Permission</Text>
+      <View style={[styles.fullScreen, styles.gateContainer, { paddingTop: insets.top + 10 }]}>
+        <StatusBar style="light" backgroundColor="transparent" translucent />
+        <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, styles.gateBack, { top: insets.top + 16 }]}>
+          <ChevronLeft color="#FFF" size={26} />
         </TouchableOpacity>
+        <Text style={styles.gateTitle}>Camera access needed</Text>
+        <Text style={styles.gateText}>
+          {canAsk
+            ? 'The body scan uses your front camera to take three photos for your measurements.'
+            : 'Camera access is turned off for this app. Enable it in Settings to take a body scan.'}
+        </Text>
+        <TouchableOpacity
+          style={styles.primaryBtn}
+          onPress={() => (canAsk ? requestPermission() : Linking.openSettings())}
+        >
+          <Text style={styles.primaryBtnText}>{canAsk ? 'Allow Camera' : 'Open Settings'}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (phase === 'height') {
+    return (
+      <View style={[styles.fullScreen, { paddingTop: insets.top + 10 }]}>
+        <StatusBar style="light" backgroundColor="transparent" translucent />
+        <KeyboardAvoidingView
+          style={styles.gateContainer}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, styles.gateBack, { top: 16 }]}>
+            <ChevronLeft color="#FFF" size={26} />
+          </TouchableOpacity>
+          <Text style={styles.gateTitle}>Your height</Text>
+          <Text style={styles.gateText}>
+            Your height is used to convert the scan into accurate measurements.
+          </Text>
+          <View style={[styles.heightInputRow, heightError ? { borderColor: '#EF4444' } : null]}>
+            <TextInput
+              style={styles.heightInput}
+              value={heightInput}
+              onChangeText={(text) => {
+                setHeightInput(text.replace(/[^0-9.,]/g, ''));
+                if (heightError) setHeightError(null);
+              }}
+              placeholder="175"
+              placeholderTextColor="rgba(255,255,255,0.35)"
+              keyboardType="decimal-pad"
+              maxLength={5}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={confirmHeight}
+              selectionColor="#FFF"
+            />
+            <Text style={styles.heightUnit}>cm</Text>
+          </View>
+          {heightError ? (
+            <Text style={styles.heightError}>{heightError}</Text>
+          ) : (
+            <Text style={styles.heightHint}>{`Between ${MIN_HEIGHT_CM} and ${MAX_HEIGHT_CM} cm`}</Text>
+          )}
+          <TouchableOpacity style={styles.primaryBtn} onPress={confirmHeight}>
+            <Text style={styles.primaryBtnText}>Continue</Text>
+          </TouchableOpacity>
+        </KeyboardAvoidingView>
       </View>
     );
   }
@@ -565,10 +749,26 @@ export default function MeasurementCameraScreen() {
         {/* Elegant Loading Screen */}
         {isLoading && (
           <BlurView intensity={100} tint="dark" style={styles.loadingOverlay}>
-            <LinearGradient colors={['rgba(16, 185, 129, 0.2)', 'transparent']} style={StyleSheet.absoluteFillObject} />
+            <LinearGradient colors={['rgba(16, 185, 129, 0.2)', 'transparent']} style={StyleSheet.absoluteFill} />
             <ActivityIndicator size="large" color="#10B981" />
             <Text style={styles.loadingTitle}>Processing Scan</Text>
             <Text style={styles.loadingSub}>Tailoring your digital measurements...</Text>
+          </BlurView>
+        )}
+
+        {scanError && (
+          <BlurView intensity={100} tint="dark" style={[styles.loadingOverlay, { paddingHorizontal: 30 }]}>
+            <Text style={styles.loadingTitle}>Scan failed</Text>
+            <Text style={[styles.loadingSub, styles.errorMessage]}>{scanError}</Text>
+            <TouchableOpacity style={[styles.primaryBtn, { marginTop: 28 }]} onPress={restartScan}>
+              <Text style={styles.primaryBtnText}>Scan Again</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.secondaryBtn} onPress={() => { restartScan(); setPhase('height'); }}>
+              <Text style={styles.secondaryBtnText}>Change Height</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.secondaryBtn} onPress={() => router.back()}>
+              <Text style={styles.secondaryBtnText}>Go Back</Text>
+            </TouchableOpacity>
           </BlurView>
         )}
       </View>
@@ -622,14 +822,14 @@ const styles = StyleSheet.create({
   scoreValue: { fontSize: 26, fontWeight: '900', marginTop: -2 },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   svgContainer: { width: '100%', height: '85%', position: 'absolute' },
-  skeletonContainer: { ...StyleSheet.absoluteFillObject },
+  skeletonContainer: { ...StyleSheet.absoluteFill },
   countdownContainer: {
     width: 140, height: 140, borderRadius: 70,
     borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.5)',
     justifyContent: 'center', alignItems: 'center',
     overflow: 'hidden'
   },
-  countdownGradient: { ...StyleSheet.absoluteFillObject },
+  countdownGradient: { ...StyleSheet.absoluteFill },
   countdownNumber: { color: '#FFF', fontSize: 56, fontWeight: '900', textShadowColor: '#000', textShadowRadius: 10 },
   countdownLabel: { color: '#10B981', fontSize: 13, fontWeight: '800', marginTop: -2, letterSpacing: 1 },
   footer: {
@@ -649,9 +849,31 @@ const styles = StyleSheet.create({
   },
   badgeText: { fontSize: 17, fontWeight: '800', textAlign: 'center' },
   hintText: { color: 'rgba(255,255,255,0.6)', fontSize: 14, fontWeight: '500', marginTop: 14, textAlign: 'center', letterSpacing: 0.3 },
-  loadingOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', zIndex: 100 },
+  loadingOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center', zIndex: 100 },
   loadingTitle: { color: '#FFF', fontSize: 24, fontWeight: '800', marginTop: 24, letterSpacing: 0.5 },
   loadingSub: { color: 'rgba(255,255,255,0.6)', fontSize: 15, fontWeight: '500', marginTop: 8 },
-  readyBtn: { backgroundColor: '#10B981', paddingVertical: 16, paddingHorizontal: 40, borderRadius: 30 },
-  readyBtnText: { color: '#FFF', fontSize: 18, fontWeight: '800' }
+  errorMessage: { textAlign: 'center', lineHeight: 22, marginTop: 12 },
+  gateContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 30 },
+  gateBack: { position: 'absolute', left: 20 },
+  gateTitle: { color: '#FFF', fontSize: 26, fontWeight: '800', textAlign: 'center' },
+  gateText: { color: 'rgba(255,255,255,0.7)', fontSize: 15, lineHeight: 22, textAlign: 'center', marginTop: 12, marginBottom: 28 },
+  heightInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    borderRadius: 20,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    minWidth: 200,
+    justifyContent: 'center',
+  },
+  heightInput: { color: '#FFF', fontSize: 40, fontWeight: '700', minWidth: 90, textAlign: 'center', paddingVertical: 4 },
+  heightUnit: { color: 'rgba(255,255,255,0.6)', fontSize: 20, fontWeight: '600', marginLeft: 8 },
+  heightHint: { color: 'rgba(255,255,255,0.5)', fontSize: 13, marginTop: 10 },
+  heightError: { color: '#EF4444', fontSize: 13, marginTop: 10, textAlign: 'center' },
+  primaryBtn: { backgroundColor: '#FFF', paddingVertical: 16, paddingHorizontal: 40, borderRadius: 30, marginTop: 28, minWidth: 220, alignItems: 'center' },
+  primaryBtnText: { color: '#000', fontSize: 17, fontWeight: '700' },
+  secondaryBtn: { paddingVertical: 14, paddingHorizontal: 40, marginTop: 6, minWidth: 220, alignItems: 'center' },
+  secondaryBtnText: { color: 'rgba(255,255,255,0.8)', fontSize: 16, fontWeight: '600' },
 });

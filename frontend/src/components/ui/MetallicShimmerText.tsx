@@ -59,7 +59,7 @@ export const MetallicShimmerText: React.FC<MetallicShimmerTextProps> = ({
           {isActive && (
             <Animated.View
               style={[
-                StyleSheet.absoluteFillObject,
+                StyleSheet.absoluteFill,
                 { transform: [{ translateX }] },
               ]}
             >
@@ -83,7 +83,7 @@ export const MetallicShimmerText: React.FC<MetallicShimmerTextProps> = ({
                 }
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
-                style={StyleSheet.absoluteFillObject}
+                style={StyleSheet.absoluteFill}
               />
             </Animated.View>
           )}

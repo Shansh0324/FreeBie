@@ -15,11 +15,10 @@ export class WishlistController {
 
   /**
    * POST /wishlist/toggle
-   * Body: { productId, name, price, thumbnail }
+   * Body: { productId }
    */
   toggleItem = asyncHandler(async (req: IAuthenticatedRequest, res: Response) => {
-    const { productId, name, price, thumbnail } = req.body;
-    const result = await wishlistService.toggleItem(req.userId!, { productId, name, price, thumbnail });
+    const result = await wishlistService.toggleItem(req.userId!, req.body.productId);
     const message = result.added ? 'Added to wishlist.' : 'Removed from wishlist.';
     res.status(200).json(new ApiResponse(200, result, message));
   });

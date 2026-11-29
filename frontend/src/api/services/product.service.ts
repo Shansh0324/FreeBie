@@ -1,6 +1,6 @@
 import client from '../axios/client';
 import ENDPOINTS from '../endpoints';
-import { IProductAPI, IPaginatedProductResponse, ICategory, IProduct } from '../../types/product.types';
+import { IProductAPI, IPaginatedProductResponse, IProductCategory, IProductColor } from '../../types/product.types';
 import { ApiResponse } from '../../types/api.types';
 import { logger } from '../../utils/logger';
 import axios from 'axios';
@@ -104,20 +104,18 @@ export const productService = {
   },
 
   /**
-   * Kept for backwards compatibility
+   * Colours that active products come in, most common first
    */
-  getCategories: async (): Promise<ApiResponse<ICategory[]>> => {
-    const response = await client.get(ENDPOINTS.PRODUCTS.CATEGORIES);
+  getColors: async (): Promise<ApiResponse<IProductColor[]>> => {
+    const response = await client.get(ENDPOINTS.PRODUCTS.COLORS);
     return response.data;
   },
 
   /**
-   * Kept for backwards compatibility
+   * Categories that have active products, with real counts and a sample image
    */
-  getProductDetail: async (id: string): Promise<ApiResponse<IProduct>> => {
-    // Note: The new backend uses slugs, but this is kept to not break existing types
-    // @ts-ignore
-    const response = await client.get(ENDPOINTS.PRODUCTS.DETAIL(id));
+  getCategories: async (): Promise<ApiResponse<IProductCategory[]>> => {
+    const response = await client.get(ENDPOINTS.PRODUCTS.CATEGORIES);
     return response.data;
   },
 
@@ -127,7 +125,7 @@ export const productService = {
   addReview: async (slug: string, rating: number, comment: string): Promise<ApiResponse<IProductAPI>> => {
     try {
       const response = await client.post<ApiResponse<IProductAPI>>(
-        `${ENDPOINTS.PRODUCTS.BY_SLUG(slug)}/reviews`,
+        ENDPOINTS.PRODUCTS.REVIEWS(slug),
         { rating, comment }
       );
       return response.data;

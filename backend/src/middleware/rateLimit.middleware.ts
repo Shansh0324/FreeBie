@@ -9,10 +9,11 @@ const rateLimitHandler = () => {
   throw new ApiError(429, MESSAGES.SYSTEM.RATE_LIMIT_EXCEEDED);
 };
 
-// 1. General Rate Limiter for standard API endpoints
+// 1. General Rate Limiter applied to every API request
+// Generous enough for normal use (browsing, try-on status polling) but stops scripted abuse
 export const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per windowMs
+  max: 1000, // Limit each IP to 1000 requests per windowMs
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler,
@@ -22,6 +23,25 @@ export const apiLimiter = rateLimit({
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 15, // Limit each IP to 15 requests per windowMs
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: rateLimitHandler,
+});
+
+// 2b. Token Refresh Limiter: every device on the same network (or emulator) shares one IP,
+// and a 429 here used to log users out, so refresh gets its own, roomier budget
+export const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100, // Limit each IP to 100 refreshes per windowMs
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: rateLimitHandler,
+});
+
+// 2c. AI Limiter: chat answers and virtual try-on call paid or quota-limited AI services
+export const aiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 60, // Limit each IP to 60 AI requests per windowMs
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler,
@@ -45,4 +65,4 @@ export const otpLimiter = rateLimit({
   handler: rateLimitHandler,
 });
 
-export default { apiLimiter, authLimiter, loginLimiter, otpLimiter };
+export default { apiLimiter, authLimiter, refreshLimiter, aiLimiter, loginLimiter, otpLimiter };

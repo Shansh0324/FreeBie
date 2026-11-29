@@ -20,6 +20,8 @@ const envSchema = z.object({
   MAIL_PASS: z.string().min(1, 'MAIL_PASS is required'),
   MAIL_FROM: z.string().min(1, 'MAIL_FROM is required'),
   CLIENT_URL: z.string().url('CLIENT_URL must be a valid URL'),
+  // Number of reverse-proxy hops in front of the app (0 when the app is reached directly)
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   GOOGLE_CLIENT_ID_IOS: z.string().optional(),
   GOOGLE_CLIENT_ID_ANDROID: z.string().optional(),
   GOOGLE_CLIENT_ID_WEB: z.string().optional(),
@@ -43,6 +45,7 @@ export const config = {
   isTest: parsedEnv.data.NODE_ENV === 'test',
   mongoUri: parsedEnv.data.MONGODB_URI,
   clientUrl: parsedEnv.data.CLIENT_URL,
+  trustProxy: parsedEnv.data.TRUST_PROXY,
   jwt: {
     accessTokenSecret: parsedEnv.data.ACCESS_TOKEN_SECRET,
     accessTokenExpires: parsedEnv.data.ACCESS_TOKEN_EXPIRES,

@@ -1,41 +1,88 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Dimensions, ActivityIndicator } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { View, StyleSheet, RefreshControl } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { ArrowLeft, Bell, Heart } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
+import { Heart } from 'lucide-react-native';
+import { Feather } from '@expo/vector-icons';
+import { useFocusEffect, useRouter } from 'expo-router';
 
-import ScreenWrapper from '../../src/components/layouts/ScreenWrapper';
 import useTheme from '../../src/hooks/useTheme';
 import { useFavoritesStore } from '../../src/store/useFavoritesStore';
 import ProductCard from '../../src/modules/home/components/ProductCard';
 import ProductSkeleton from '../../src/modules/home/components/ProductSkeleton';
 import EmptyState from '../../src/components/ui/EmptyState';
 import Header from '../../src/components/shared/Header';
-import { IProductAPI } from '../../src/types/product.types';
-import { useAuthStore } from '../../src/store/useAuthStore';
+import { IProductAPI, IWishlistItem } from '../../src/types/product.types';
 
 const TypedFlashList = FlashList as any;
+
+/** ProductCard expects a catalogue product; a wishlist entry carries the fields it shows */
+const toCardProduct = (item: IWishlistItem) =>
+  ({
+    productId: item.productId,
+    slug: item.slug || item.productId,
+    title: item.name,
+    finalPrice: item.price,
+    price: item.price,
+    thumbnail: item.thumbnail,
+    discountPercentage: 0,
+    rating: item.rating ?? 0,
+    totalReviews: item.totalReviews ?? 0,
+  }) as IProductAPI;
 
 export default function SavedItemsScreen() {
   const { colors } = useTheme();
   const router = useRouter();
-  
-  const { items, fetchWishlist, isLoading } = useFavoritesStore();
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      fetchWishlist();
-    }
-  }, [isAuthenticated, fetchWishlist]);
+  const items = useFavoritesStore((s) => s.items);
+  const isLoading = useFavoritesStore((s) => s.isLoading);
+  const error = useFavoritesStore((s) => s.error);
+  const fetchWishlist = useFavoritesStore((s) => s.fetchWishlist);
+
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    await fetchWishlist();
+    setHasLoaded(true);
+  }, [fetchWishlist]);
+
+  // Prices, ratings and stock come from the server; refresh whenever the screen is shown
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  }, [load]);
+
+  const showSkeletons = !hasLoaded && isLoading && items.length === 0;
 
   const renderEmpty = () => {
+    if (error) {
+      return (
+        <View style={styles.emptyWrapper}>
+          <EmptyState
+            icon={<Feather name="wifi-off" size={56} color={colors.textTertiary} />}
+            title="Couldn't load saved items"
+            description={error}
+            actionTitle="Try Again"
+            onActionPress={load}
+          />
+        </View>
+      );
+    }
     return (
-      <View style={{ marginTop: 100 }}>
+      <View style={styles.emptyWrapper}>
         <EmptyState
-          icon={<Heart size={80} color="#C4C4C4" />}
+          icon={<Heart size={80} color={colors.textTertiary} />}
           title="No Saved Items!"
-          description={"You don't have any saved items.\nGo to home and add some."}
+          description={"You don't have any saved items.\nTap the heart on a product to save it."}
+          actionTitle="Browse products"
+          onActionPress={() => router.navigate('/')}
         />
       </View>
     );
@@ -46,32 +93,23 @@ export default function SavedItemsScreen() {
       <Header title="Saved Items" showBell={true} />
       <View style={[styles.headerSeparator, { backgroundColor: colors.border }]} />
       <View style={styles.screenContainer}>
-        
         <TypedFlashList
-          data={isLoading ? Array(6).fill({}) : items}
-          keyExtractor={(item: any, index: number) => item.productId ? `${item.productId}-${index}` : `skeleton-${index}`}
-          renderItem={({ item }: any) => {
-            if (isLoading) {
-              return <ProductSkeleton />;
-            }
-            const mappedProduct = {
-              productId: item.productId,
-              title: item.name,
-              finalPrice: item.price,
-              thumbnail: item.thumbnail,
-              discountPercentage: 0,
-              slug: item.productId,
-              rating: item.rating || 0,
-              totalReviews: item.totalReviews || 0,
-            } as IProductAPI;
-            
-            return <ProductCard product={mappedProduct} />;
-          }}
+          data={showSkeletons ? Array(6).fill({}) : items}
+          keyExtractor={(item: any, index: number) => (item.productId ? item.productId : `skeleton-${index}`)}
+          renderItem={({ item }: { item: IWishlistItem }) =>
+            showSkeletons ? (
+              <ProductSkeleton />
+            ) : (
+              <ProductCard product={toCardProduct(item)} soldOut={item.inStock === false} />
+            )
+          }
           numColumns={2}
-          estimatedItemSize={280}
           contentContainerStyle={styles.listContent}
-          ListEmptyComponent={renderEmpty}
+          ListEmptyComponent={showSkeletons ? null : renderEmpty}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.text} colors={[colors.text]} />
+          }
         />
       </View>
     </View>
@@ -94,30 +132,10 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 8,
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 16,
-    marginBottom: 8,
-  },
-  title: {
-    fontSize: 20,
-    fontFamily: 'Inter_600SemiBold',
-  },
-  iconButton: {
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   listContent: {
     paddingBottom: 40,
   },
-  loaderContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 100,
+  emptyWrapper: {
+    marginTop: 80,
   },
 });

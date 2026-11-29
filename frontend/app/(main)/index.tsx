@@ -11,9 +11,10 @@ import SearchBar from '../../src/modules/home/components/SearchBar';
 import CategorySlider from '../../src/modules/home/components/CategorySlider';
 import ProductCard from '../../src/modules/home/components/ProductCard';
 import ProductSkeleton from '../../src/modules/home/components/ProductSkeleton';
-import FilterModal from '../../src/modules/home/components/FilterModal';
+import FilterModal, { ProductFilterValues } from '../../src/modules/home/components/FilterModal';
 import useProducts from '../../src/hooks/useProducts';
 import EmptyState from '../../src/components/ui/EmptyState';
+import { NotificationBell } from '../../src/components/shared/Header';
 import { useFavoritesStore } from '../../src/store/useFavoritesStore';
 import { useAuthStore } from '../../src/store/useAuthStore';
 
@@ -22,34 +23,24 @@ const { width } = Dimensions.get('window');
 
 export default function HomeScreen() {
   const { colors } = useTheme();
-  const [category, setCategory] = useState('All');
   const [filterModalVisible, setFilterModalVisible] = useState(false);
-  const fetchWishlist = useFavoritesStore((s) => s.fetchWishlist);
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const router = useRouter();
 
-  // Filter state from the modal
-  const [sortBy, setSortBy] = useState<string | undefined>(undefined);
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc' | undefined>(undefined);
-  const [minPrice, setMinPrice] = useState<number | undefined>(undefined);
-  const [maxPrice, setMaxPrice] = useState<number | undefined>(undefined);
-
-  useEffect(() => {
-    if (isAuthenticated) {
-      fetchWishlist();
-    }
-  }, [isAuthenticated, fetchWishlist]);
+  // Filters applied from the modal (the wishlist itself is fetched by the tab layout)
+  const [filters, setFilters] = useState<ProductFilterValues>({});
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const filtersActive = Object.values(filters).some((v) => v !== undefined);
 
   const {
     products,
-    isFetching,
     isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
     refetch,
     showSkeletons,
-    error
-  } = useProducts({ category, sortBy, order: sortOrder, minPrice, maxPrice, limit: 10 });
+    error,
+    isFetchNextPageError,
+  } = useProducts({ ...filters, limit: 10 });
 
   const loadMore = useCallback(() => {
     if (!isFetchingNextPage && hasNextPage) {
@@ -57,35 +48,26 @@ export default function HomeScreen() {
     }
   }, [isFetchingNextPage, hasNextPage, fetchNextPage]);
 
-  const handleRefresh = useCallback(() => {
-    refetch();
+  const handleRefresh = useCallback(async () => {
+    setIsPullRefreshing(true);
+    try {
+      await refetch();
+    } finally {
+      setIsPullRefreshing(false);
+    }
   }, [refetch]);
 
-  const handleApplyFilters = useCallback((filters: any) => {
-    // Translate sort option into sortBy + order
-    if (filters.sortBy === 'Price: Low - High') {
-      setSortBy('finalPrice');
-      setSortOrder('asc');
-    } else if (filters.sortBy === 'Price: High - Low') {
-      setSortBy('finalPrice');
-      setSortOrder('desc');
-    } else {
-      // Relevance = default (trendingScore desc)
-      setSortBy(undefined);
-      setSortOrder(undefined);
-    }
+  const handleApplyFilters = useCallback((next: ProductFilterValues) => {
+    setFilters(next);
+  }, []);
 
-    // Price range (only set if not full range 0-100)
-    if (filters.minPrice !== undefined && filters.minPrice > 0) {
-      setMinPrice(filters.minPrice);
-    } else {
-      setMinPrice(undefined);
-    }
-    if (filters.maxPrice !== undefined && filters.maxPrice < 100) {
-      setMaxPrice(filters.maxPrice);
-    } else {
-      setMaxPrice(undefined);
-    }
+  const clearFilters = useCallback(() => {
+    setFilters({});
+  }, []);
+
+  // The colour chips and the Filters sheet share the same colour filter
+  const selectColor = useCallback((color: string | undefined) => {
+    setFilters((current) => ({ ...current, color }));
   }, []);
 
   const renderHeader = () => (
@@ -103,27 +85,28 @@ export default function HomeScreen() {
             <Heart size={24} color={colors.text} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            activeOpacity={0.7}
-            style={styles.iconButton}
-          >
-            <Feather name="bell" size={24} color={colors.text} />
-          </TouchableOpacity>
+          <NotificationBell style={styles.iconButton} />
         </View>
       </View>
 
-      <SearchBar onFilterPress={() => setFilterModalVisible(true)} />
+      <SearchBar onFilterPress={() => setFilterModalVisible(true)} filterActive={filtersActive} />
 
       <View style={styles.categoriesWrapper}>
-        <CategorySlider
-          selectedCategory={category}
-          onSelectCategory={setCategory}
-        />
+        <CategorySlider selectedColor={filters.color} onSelectColor={selectColor} />
       </View>
     </View>
   );
 
   const renderFooter = () => {
+    if (isFetchNextPageError && products.length > 0) {
+      return (
+        <TouchableOpacity style={styles.footerLoader} onPress={() => fetchNextPage()}>
+          <Text style={{ color: colors.textSecondary, fontFamily: 'Inter_500Medium', fontSize: 13 }}>
+            Couldn't load more products. Tap to retry.
+          </Text>
+        </TouchableOpacity>
+      );
+    }
     if (!isFetchingNextPage) return <View style={{ height: 24 }} />;
     return (
       <View style={styles.footerLoader}>
@@ -150,14 +133,8 @@ export default function HomeScreen() {
       <EmptyState
         title="No products found"
         description={`We couldn't find any products matching your filters.`}
-        actionTitle="Clear Filters"
-        onActionPress={() => {
-          setCategory('All');
-          setSortBy(undefined);
-          setSortOrder(undefined);
-          setMinPrice(undefined);
-          setMaxPrice(undefined);
-        }}
+        actionTitle={filtersActive ? 'Clear Filters' : undefined}
+        onActionPress={filtersActive ? clearFilters : undefined}
       />
     );
   };
@@ -186,7 +163,7 @@ export default function HomeScreen() {
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
-              refreshing={isFetching && !isFetchingNextPage && !showSkeletons}
+              refreshing={isPullRefreshing}
               onRefresh={handleRefresh}
               tintColor={colors.primary}
               colors={[colors.primary]}
@@ -197,6 +174,7 @@ export default function HomeScreen() {
 
       <FilterModal
         visible={filterModalVisible}
+        value={filters}
         onClose={() => setFilterModalVisible(false)}
         onApply={handleApplyFilters}
       />

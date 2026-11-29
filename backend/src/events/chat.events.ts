@@ -3,6 +3,8 @@ import { EventEmitter } from 'events';
 class ChatEventEmitter extends EventEmitter {}
 
 export const chatEvents = new ChatEventEmitter();
+// Each in-flight image chat waits on these events; allow many concurrent waits without warnings
+chatEvents.setMaxListeners(200);
 
 export const CHAT_EVENTS = {
   IMAGE_UPLOADED: 'IMAGE_UPLOADED',

@@ -1,6 +1,7 @@
 import React from 'react';
-import { View, Text, StyleSheet, FlatList, Image, TouchableOpacity, Linking, Modal, Dimensions, SafeAreaView } from 'react-native';
+import { View, Text, StyleSheet, FlatList, Image, TouchableOpacity, Linking, Modal, Dimensions, SafeAreaView, Alert } from 'react-native';
 import { ExternalLink, X } from 'lucide-react-native';
+import useTheme from '../../hooks/useTheme';
 
 const { height } = Dimensions.get('window');
 
@@ -18,32 +19,33 @@ interface Props {
 }
 
 export default function RecommendationModal({ recommendations, onClose }: Props) {
+  const { colors } = useTheme();
   if (!recommendations) return null;
 
   const handlePress = (url: string, title: string) => {
     const safeUrl = url || `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(title)}`;
-    Linking.openURL(safeUrl).catch(err => console.error("Couldn't load page", err));
+    Linking.openURL(safeUrl).catch(() => Alert.alert("Couldn't open link", 'Please try again later.'));
   };
 
   const renderItem = ({ item }: { item: ProductRecommendation }) => (
     <TouchableOpacity 
-      style={styles.card} 
+      style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]} 
       onPress={() => handlePress(item.link, item.title)}
       activeOpacity={0.8}
     >
-      <View style={styles.imageContainer}>
+      <View style={[styles.imageContainer, { backgroundColor: colors.surface }]}>
         {item.thumbnail ? (
           <Image source={{ uri: item.thumbnail }} style={styles.image} resizeMode="cover" />
         ) : (
           <View style={styles.placeholderImage}>
-            <ExternalLink size={24} color="#999" />
+            <ExternalLink size={24} color={colors.textTertiary} />
           </View>
         )}
       </View>
       <View style={styles.contentContainer}>
-        <Text style={styles.title} numberOfLines={2}>{item.title}</Text>
-        <Text style={styles.source} numberOfLines={1}>{item.source}</Text>
-        {item.price && <Text style={styles.price}>{item.price}</Text>}
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{item.title}</Text>
+        <Text style={[styles.source, { color: colors.textSecondary }]} numberOfLines={1}>{item.source}</Text>
+        {!!item.price && <Text style={[styles.price, { color: colors.text }]}>{item.price}</Text>}
       </View>
     </TouchableOpacity>
   );
@@ -56,14 +58,14 @@ export default function RecommendationModal({ recommendations, onClose }: Props)
       onRequestClose={onClose}
     >
       <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
+        <View style={[styles.modalContent, { backgroundColor: colors.background }]}>
           <View style={styles.modalHeader}>
             <View>
-              <Text style={styles.modalTitle}>Recommended for you</Text>
-              <Text style={styles.modalSubtitle}>Based on your chat</Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Recommended for you</Text>
+              <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>Based on your chat</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-              <X size={24} color="#000" />
+            <TouchableOpacity onPress={onClose} style={[styles.closeButton, { backgroundColor: colors.surface }]}>
+              <X size={24} color={colors.text} />
             </TouchableOpacity>
           </View>
 

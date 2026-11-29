@@ -123,97 +123,61 @@ export class AuthController {
     res.status(200).json(new ApiResponse(200, data, 'OAuth configuration retrieved successfully.'));
   });
 
+  /**
+   * OAuth redirect landing page. Sends the browser back into the app with the OAuth result.
+   * Only app deep links (freebie://, exp://, exps://) are accepted as return targets.
+   */
   proxyCallback = (_req: Request, res: Response) => {
-    res.send(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Authentication Successful</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background-color: #f8f9fa; color: #333; text-align: center; padding: 20px;}
-          .container { max-width: 400px; }
-          .button { display: inline-block; margin-top: 20px; padding: 14px 28px; background-color: #007bff; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 18px; box-shadow: 0 4px 6px rgba(0,123,255,0.2); }
-          .success-icon { font-size: 48px; margin-bottom: 10px; }
-          .debug { font-size: 10px; color: #999; margin-top: 30px; word-break: break-all; text-align: left; background: #eee; padding: 10px; border-radius: 5px; }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="success-icon">✅</div>
-          <h2 style="margin-top: 0;">Login Successful!</h2>
-          <p id="message">Please tap the button below to return to the FreeBie app.</p>
-          <a id="returnBtn" class="button" href="#">Open FreeBie App</a>
-          <div id="debugBox" class="debug">Debugging Info...</div>
-        </div>
-        <script>
-          (function() {
-            const debugBox = document.getElementById('debugBox');
-            function logDebug(msg) {
-              debugBox.innerHTML += "<br/>" + msg;
-            }
-            
-            try {
-              logDebug("URL: " + window.location.href);
-              const urlParams = new URLSearchParams(window.location.search);
-              let stateStr = urlParams.get('state');
-              
-              if (!stateStr && window.location.hash) {
-                const hashParams = new URLSearchParams(window.location.hash.substring(1));
-                stateStr = hashParams.get('state');
-              }
-              
-              logDebug("Raw stateStr: " + stateStr);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
+    res.send(`<!DOCTYPE html>
+<html>
+<head>
+  <title>Return to FreeBie</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #f8f9fa; color: #222; text-align: center; padding: 20px; }
+    .container { max-width: 400px; }
+    .button { display: inline-block; margin-top: 20px; padding: 14px 28px; background: #111; color: #fff; text-decoration: none; border-radius: 28px; font-weight: 600; font-size: 17px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2 id="title">Signed in</h2>
+    <p id="message">Tap the button below to return to the FreeBie app.</p>
+    <a id="returnBtn" class="button" href="#">Open FreeBie</a>
+  </div>
+  <script>
+    (function () {
+      var ALLOWED = /^(freebie|exps?):\/\//i;
+      function fail() {
+        document.getElementById('title').textContent = 'Sign-in could not be completed';
+        document.getElementById('message').textContent = 'Please go back to the app and try again.';
+        document.getElementById('returnBtn').style.display = 'none';
+      }
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var stateStr = params.get('state');
+        if (!stateStr && window.location.hash) {
+          stateStr = new URLSearchParams(window.location.hash.substring(1)).get('state');
+        }
+        if (!stateStr) return fail();
 
-              if (stateStr) {
-                let state;
-                try {
-                  state = JSON.parse(stateStr);
-                } catch(e) {
-                  state = JSON.parse(decodeURIComponent(stateStr));
-                }
-                
-                logDebug("Parsed deepLink: " + (state ? state.deepLink : 'null'));
+        var state;
+        try { state = JSON.parse(stateStr); } catch (e) { state = JSON.parse(decodeURIComponent(stateStr)); }
+        var deepLink = state && typeof state.deepLink === 'string' ? state.deepLink : '';
+        if (!ALLOWED.test(deepLink)) return fail();
 
-                if (state && state.deepLink) {
-                  const baseLink = state.deepLink.endsWith('/') ? state.deepLink.slice(0, -1) : state.deepLink;
-                  
-                  let returnUrl = baseLink + '/';
-                  if (window.location.hash) {
-                    returnUrl += window.location.hash;
-                  } else if (window.location.search) {
-                    returnUrl += window.location.search;
-                  }
-                  
-                  const btn = document.getElementById('returnBtn');
-                  btn.href = returnUrl;
-                  logDebug("Set btn.href = " + returnUrl);
-                  
-                  // Also add an onclick handler just in case href is ignored by Safari
-                  btn.onclick = function(e) {
-                     logDebug("Button clicked!");
-                     window.location.href = returnUrl;
-                  };
-                  return;
-                }
-              }
-              logDebug("State or deepLink missing.");
-            } catch (e) {
-              logDebug("Exception: " + e.message);
-              console.error("Error parsing state", e);
-            }
-            
-            // If it failed, show failure UI
-            document.querySelector('.success-icon').innerText = '❌';
-            document.querySelector('h2').innerText = 'Authentication Failed';
-            document.querySelector('h2').style.color = 'red';
-            document.getElementById('message').innerText = 'Could not read the return URL. See debug info below.';
-            document.getElementById('returnBtn').style.display = 'none';
-          })();
-        </script>
-      </body>
-      </html>
-    `);
+        var returnUrl = deepLink.replace(/\/$/, '') + '/' + (window.location.hash || window.location.search);
+        var btn = document.getElementById('returnBtn');
+        btn.href = returnUrl;
+        btn.addEventListener('click', function () { window.location.href = returnUrl; });
+      } catch (e) {
+        fail();
+      }
+    })();
+  </script>
+</body>
+</html>`);
   };
 }
 

@@ -516,6 +516,16 @@ export class AuthService {
       const payload: any = await response.json();
       const { email, name, picture } = payload;
 
+      // The token must have been issued for one of this app's client IDs, by Google, for a verified email
+      const allowedAudiences = [config.google.clientIdIos, config.google.clientIdAndroid, config.google.clientIdWeb].filter(Boolean);
+      const validIssuer = payload.iss === 'accounts.google.com' || payload.iss === 'https://accounts.google.com';
+      if (!allowedAudiences.length || !allowedAudiences.includes(payload.aud) || !validIssuer) {
+        throw new ApiError(401, 'Google sign-in is not configured for this app.');
+      }
+      if (payload.email_verified !== true && payload.email_verified !== 'true') {
+        throw new ApiError(401, 'Your Google email address is not verified.');
+      }
+
       if (!email) {
         throw new ApiError(400, 'Google account is missing an email address');
       }
@@ -606,7 +616,20 @@ export class AuthService {
    */
   async facebookLogin(accessToken: string, sessionInfo: ISessionInfo): Promise<IAuthResponseData> {
     try {
-      // 1. Verify token with Facebook Graph API
+      // 1. Confirm the token was issued to this Facebook app (a token from any other app is rejected)
+      const { appId, appSecret } = config.facebook;
+      if (!appId || !appSecret) {
+        throw new ApiError(401, 'Facebook sign-in is not configured for this app.');
+      }
+      const debugResponse = await fetch(
+        `https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(`${appId}|${appSecret}`)}`
+      );
+      const debugPayload: any = debugResponse.ok ? await debugResponse.json() : null;
+      if (!debugPayload?.data?.is_valid || debugPayload.data.app_id !== appId) {
+        throw new ApiError(401, 'Invalid Facebook Access Token');
+      }
+
+      // 2. Read the profile with the verified token
       const response = await fetch(`https://graph.facebook.com/me?fields=id,name,email,picture.type(large)&access_token=${encodeURIComponent(accessToken)}`);
       if (!response.ok) {
         throw new ApiError(400, 'Invalid Facebook Access Token');

@@ -2,7 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IProductInteraction extends Document {
   user_id: mongoose.Types.ObjectId;
-  product_id: mongoose.Types.ObjectId; // or String if products are sourced externally
+  product_id: string; // catalogue productId, or an external id for web recommendations
   interaction_type: 'viewed' | 'clicked' | 'saved' | 'rejected';
   createdAt: Date;
   updatedAt: Date;
@@ -11,7 +11,7 @@ export interface IProductInteraction extends Document {
 const productInteractionSchema = new Schema(
   {
     user_id: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    product_id: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    product_id: { type: String, required: true, trim: true },
     interaction_type: { 
       type: String, 
       enum: ['viewed', 'clicked', 'saved', 'rejected'], 

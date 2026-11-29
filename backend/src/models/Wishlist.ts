@@ -27,7 +27,7 @@ const wishlistItemSchema = new Schema<IWishlistItem>({
 
 const wishlistSchema = new Schema<IWishlist>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     items: [wishlistItemSchema],
   },
   { timestamps: true }

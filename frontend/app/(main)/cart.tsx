@@ -1,139 +1,236 @@
-import React, { useState } from 'react';
-import { View, Text, FlatList, TouchableOpacity, Alert, StyleSheet, Modal, Pressable } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  FlatList,
+  Alert,
+  StyleSheet,
+  Modal,
+  Pressable,
+  RefreshControl,
+  ActivityIndicator,
+  ScrollView,
+  TouchableOpacity,
+} from 'react-native';
 import { ShoppingCart } from 'lucide-react-native';
-import ScreenWrapper from '../../src/components/layouts/ScreenWrapper';
-import useTheme from '../../src/hooks/useTheme';
-import { useCartStore } from '../../src/store/useCartStore';
-import EmptyState from '../../src/components/ui/EmptyState';
-import CartItemCard from '../../src/modules/cart/components/CartItemCard';
-import { Header } from '../../src/components/shared/Header';
-import { formatCurrency } from '../../src/utils/formatters';
 import { Feather } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import useTheme from '../../src/hooks/useTheme';
+import { useCartStore, cartLineKey } from '../../src/store/useCartStore';
+import EmptyState from '../../src/components/ui/EmptyState';
+import CartItemCard, { getCartLineIssue } from '../../src/modules/cart/components/CartItemCard';
 import CheckoutSummary from '../../src/modules/cart/components/CheckoutSummary';
-import orderService from '../../src/api/services/order.service';
+import { Header } from '../../src/components/shared/Header';
+import { ICartItem } from '../../src/types/product.types';
 
 export default function CartScreen() {
   const { colors } = useTheme();
-  const cartItems = useCartStore((state) => state.items);
-  const clearCart = useCartStore((state) => state.clearCart);
-  const incrementQuantity = useCartStore((state) => state.incrementQuantity);
-  const decrementQuantity = useCartStore((state) => state.decrementQuantity);
+  const router = useRouter();
+
+  const items = useCartStore((state) => state.items);
+  const itemCount = useCartStore((state) => state.itemCount);
+  const subtotal = useCartStore((state) => state.subtotal);
+  const isLoading = useCartStore((state) => state.isLoading);
+  const pending = useCartStore((state) => state.pending);
+  const fetchCart = useCartStore((state) => state.fetchCart);
+  const setQuantity = useCartStore((state) => state.setQuantity);
   const removeFromCart = useCartStore((state) => state.removeFromCart);
-  const totalAmount = useCartStore((state) => state.getTotalAmount());
-  
-  const [itemToDelete, setItemToDelete] = useState<string | null>(null);
-  const [isCheckingOut, setIsCheckingOut] = useState(false);
 
-  const confirmRemoveFromCart = (id: string) => {
-    setItemToDelete(id);
-  };
+  const [itemToDelete, setItemToDelete] = useState<ICartItem | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const handleConfirmDelete = () => {
-    if (itemToDelete) {
-      removeFromCart(itemToDelete);
-      setItemToDelete(null);
-    }
-  };
+  const loadCart = useCallback(async () => {
+    await fetchCart();
+    setLoadError(useCartStore.getState().error);
+  }, [fetchCart]);
 
-  const handleCheckout = async () => {
+  // Stock and prices can change while the user is elsewhere, so refresh whenever the tab is shown
+  useFocusEffect(
+    useCallback(() => {
+      loadCart();
+    }, [loadCart])
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadCart();
+    setRefreshing(false);
+  }, [loadCart]);
+
+  const changeQuantity = useCallback(
+    async (item: ICartItem, quantity: number) => {
+      try {
+        await setQuantity(item, quantity);
+      } catch (error) {
+        Alert.alert('Could not update quantity', error instanceof Error ? error.message : 'Please try again.');
+      }
+    },
+    [setQuantity]
+  );
+
+  const handleIncrement = useCallback(
+    (item: ICartItem) => {
+      if (item.quantity >= item.maxQuantity) return;
+      changeQuantity(item, item.quantity + 1);
+    },
+    [changeQuantity]
+  );
+
+  const handleDecrement = useCallback(
+    (item: ICartItem) => {
+      if (item.quantity <= 1) {
+        setItemToDelete(item);
+        return;
+      }
+      // If the cart holds more than is in stock, step straight down to what can be bought
+      const next = item.quantity > item.maxQuantity ? item.maxQuantity : item.quantity - 1;
+      changeQuantity(item, next);
+    },
+    [changeQuantity]
+  );
+
+  const handleConfirmDelete = async () => {
+    const item = itemToDelete;
+    setItemToDelete(null);
+    if (!item) return;
     try {
-      setIsCheckingOut(true);
-      await orderService.createOrders(cartItems);
-      clearCart();
-      Alert.alert(
-        'Order Placed!',
-        'Your order has been placed successfully and your items are being packed.',
-        [
-          { text: 'View Orders', onPress: () => router.push('/orders') },
-          { text: 'Continue Shopping', style: 'cancel' }
-        ]
-      );
+      await removeFromCart(item);
     } catch (error) {
-      console.error('Checkout failed:', error);
-      Alert.alert('Checkout Failed', 'Unable to process your order at this time.');
-    } finally {
-      setIsCheckingOut(false);
+      Alert.alert('Could not remove item', error instanceof Error ? error.message : 'Please try again.');
     }
   };
 
-  if (cartItems.length === 0) {
+  const openProduct = useCallback(
+    (item: ICartItem) => router.push(`/product/${item.slug || item.productId}`),
+    [router]
+  );
+
+  const issueCount = useMemo(() => items.filter((item) => getCartLineIssue(item)).length, [items]);
+  const hasPending = Object.keys(pending).length > 0;
+
+  const checkoutNotice = issueCount
+    ? issueCount === 1
+      ? '1 item needs your attention before checkout.'
+      : `${issueCount} items need your attention before checkout.`
+    : null;
+
+  const renderHeader = () => (
+    <>
+      <Header title="My Cart" showBell={true} />
+      <View style={[styles.headerSeparator, { backgroundColor: colors.border }]} />
+    </>
+  );
+
+  // First load: nothing to show yet
+  if (isLoading && items.length === 0) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <Header title="My Cart" showBell={true} />
-        <View style={[styles.headerSeparator, { backgroundColor: colors.border }]} />
-        <ScreenWrapper scrollable={false}>
-          <EmptyState
-            title="Your Cart Is Empty!"
-            description={"When you add products, they'll\nappear here."}
-            icon={<ShoppingCart size={64} color={colors.textTertiary} />}
-          />
-        </ScreenWrapper>
+        {renderHeader()}
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color={colors.text} />
+        </View>
       </View>
     );
   }
 
-  const shippingFee = 80;
-  const vat = 0;
-  const grandTotal = totalAmount + shippingFee + vat;
+  if (items.length === 0) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        {renderHeader()}
+        <ScrollView
+          contentContainerStyle={styles.emptyContent}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.text} colors={[colors.text]} />
+          }
+        >
+          {loadError ? (
+            <EmptyState
+              title="Couldn't load your cart"
+              description={loadError}
+              icon={<Feather name="wifi-off" size={56} color={colors.textTertiary} />}
+              actionTitle="Try Again"
+              onActionPress={loadCart}
+            />
+          ) : (
+            <EmptyState
+              title="Your Cart Is Empty!"
+              description={"When you add products, they'll\nappear here."}
+              icon={<ShoppingCart size={64} color={colors.textTertiary} />}
+              actionTitle="Browse products"
+              onActionPress={() => router.navigate('/')}
+            />
+          )}
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <Header title="My Cart" showBell={true} />
-      <View style={[styles.headerSeparator, { backgroundColor: colors.border }]} />
-      
+      {renderHeader()}
+
+      {!!loadError && (
+        <View style={[styles.errorBanner, { backgroundColor: colors.errorLight, borderColor: colors.error }]}>
+          <Feather name="alert-circle" size={16} color={colors.error} />
+          <Text style={[styles.errorBannerText, { color: colors.error }]} numberOfLines={2}>
+            {loadError}
+          </Text>
+          <TouchableOpacity onPress={loadCart} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={[styles.errorBannerAction, { color: colors.text }]}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       <FlatList
-        data={cartItems}
-        keyExtractor={(item) => item.id || item.productId}
+        data={items}
+        keyExtractor={(item) => cartLineKey(item)}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.text} colors={[colors.text]} />
+        }
         renderItem={({ item }) => (
-          <CartItemCard 
-            item={item} 
-            onIncrement={incrementQuantity}
-            onDecrement={decrementQuantity}
-            onRemove={confirmRemoveFromCart}
+          <CartItemCard
+            item={item}
+            pending={!!pending[cartLineKey(item)]}
+            onPress={openProduct}
+            onIncrement={handleIncrement}
+            onDecrement={handleDecrement}
+            onRemove={setItemToDelete}
           />
         )}
       />
 
-      <CheckoutSummary 
-        totalAmount={totalAmount}
-        vat={vat}
-        shippingFee={shippingFee}
-        grandTotal={grandTotal}
-        onCheckout={handleCheckout}
-        // If CheckoutSummary accepts a loading prop you can pass it here, 
-        // otherwise just keep it standard. (Assuming it doesn't break if not passed)
+      <CheckoutSummary
+        subtotal={subtotal}
+        itemCount={itemCount}
+        disabled={issueCount > 0 || hasPending}
+        notice={checkoutNotice}
+        onCheckout={() => router.push('/checkout')}
       />
 
-
-      {/* Delete Confirmation Modal */}
-      <Modal
-        visible={!!itemToDelete}
-        transparent
-        animationType="fade"
-      >
+      {/* Remove confirmation */}
+      <Modal visible={!!itemToDelete} transparent animationType="fade" onRequestClose={() => setItemToDelete(null)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: colors.surfaceElevated }]}>
-            <View style={styles.warningIconContainer}>
-              <Feather name="trash-2" size={32} color="#EF4444" />
+            <View style={[styles.warningIconContainer, { backgroundColor: colors.errorLight }]}>
+              <Feather name="trash-2" size={32} color={colors.error} />
             </View>
             <Text style={[styles.modalTitle, { color: colors.text }]}>Remove Item?</Text>
             <Text style={[styles.modalMessage, { color: colors.textSecondary }]}>
-              Are you sure you want to remove this item from your cart?
+              {itemToDelete
+                ? `Remove ${itemToDelete.name} (Size ${itemToDelete.size}) from your cart?`
+                : 'Remove this item from your cart?'}
             </Text>
             <View style={styles.modalButtonRow}>
-              <Pressable 
+              <Pressable
                 style={[styles.modalCancelButton, { backgroundColor: colors.border }]}
                 onPress={() => setItemToDelete(null)}
               >
                 <Text style={[styles.modalCancelButtonText, { color: colors.text }]}>Cancel</Text>
               </Pressable>
-              <Pressable 
-                style={styles.modalConfirmButton}
-                onPress={handleConfirmDelete}
-              >
+              <Pressable style={[styles.modalConfirmButton, { backgroundColor: colors.error }]} onPress={handleConfirmDelete}>
                 <Text style={styles.modalConfirmButtonText}>Remove</Text>
               </Pressable>
             </View>
@@ -154,11 +251,39 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 8,
   },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  emptyContent: {
+    flexGrow: 1,
+  },
   listContent: {
     padding: 16,
-    paddingBottom: 280, // Add padding so bottom items aren't obscured by expanded summary
+    paddingBottom: 300, // keep the last items clear of the summary panel
   },
-
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: 'Inter_500Medium',
+  },
+  errorBannerAction: {
+    fontSize: 13,
+    fontFamily: 'Inter_600SemiBold',
+    textDecorationLine: 'underline',
+  },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
@@ -181,7 +306,6 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#FEE2E2',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -211,7 +335,6 @@ const styles = StyleSheet.create({
   },
   modalConfirmButton: {
     flex: 1,
-    backgroundColor: '#EF4444',
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
@@ -224,5 +347,5 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontFamily: 'Inter_500Medium',
-  }
+  },
 });
