@@ -16,7 +16,7 @@ const searchProductsTool = {
       properties: {
         query: {
           type: 'string',
-          description: "The exact search query to look for products online (e.g., 'black canvas sneakers', 'red floral summer dress')."
+          description: "The exact search query to look for products online (e.g., \"men's black canvas sneakers\", \"men's linen summer shirt\"). Always menswear."
         }
       },
       required: ['query'],
@@ -55,7 +55,7 @@ interface StreamedTurn {
   toolCalls: ToolCallRequest[];
 }
 
-// Tools are always sent once the history contains tool calls; 'none' forces a text answer
+// 'none' forces a text answer (Mistral via tool_choice, Groq by omitting tools)
 type ToolChoice = 'auto' | 'none';
 
 interface ChatProvider {
@@ -80,14 +80,20 @@ function mergeToolCallDelta(
   calls.set(index, call);
 }
 
+// Tailo styles men only: force every search to menswear whatever the model asked for
+export function menswearQuery(query: string): string {
+  const q = query.replace(/\b(wom[ae]n'?s?|ladies|girls?|female)\b/gi, '').replace(/\s+/g, ' ').trim();
+  return /\b(men'?s?|male)\b/i.test(q) ? q : `men's ${q}`;
+}
+
 function parseSearchQuery(rawArguments: string): string {
   try {
     const query = JSON.parse(rawArguments)?.query;
-    if (typeof query === 'string' && query.trim()) return query;
+    if (typeof query === 'string' && query.trim()) return menswearQuery(query);
   } catch (e) {
     // fall through to the default query
   }
-  return 'fashion recommendations';
+  return "men's fashion recommendations";
 }
 
 export class AIProviderService {
@@ -145,10 +151,10 @@ If either confidence is below 60%, add one gentle sentence after the analysis bu
 1. USER PREFERENCE OVERRIDES EVERYTHING: If the user explicitly asks for a specific color, style, or item (e.g., "give me black suits"), you MUST recommend EXACTLY what they asked for! Do NOT override their explicit requests with their skin tone color palette. The skin profile is only a suggestion; the user's explicit request ALWAYS wins.
 2. NO PHOTO? polite ask: If the user asks for outfit recommendations but DOES NOT specify color preferences, and NO USER_SKIN_PROFILE is provided in the context, you MUST politely ask the user to upload a clear front-facing photo using the '+' button so you can analyze their skin tone.
 3. HAVE PHOTO? NEVER ASK AGAIN: If a USER_SKIN_PROFILE is provided, DO NOT ask for another image. If the Skin Tone, Undertone, or Season is listed as "Unknown" or has 0% confidence, you MUST manually estimate their seasonal color palette based on the provided Dominant Colors (RGB) and proceed.
-4. CONTEXT IS BACKGROUND ONLY: If a USER_SKIN_PROFILE is provided but the user is just saying "hello", asking a general question, or not explicitly asking for fashion advice, DO NOT spontaneously generate an outfit recommendation. Just respond naturally to their message. Use the skin profile ONLY when they ask for clothing ideas.
+4. CONTEXT IS BACKGROUND ONLY: If a USER_SKIN_PROFILE is provided but the user is just saying "hello", asking a general question, or not explicitly asking for fashion advice, DO NOT spontaneously generate an outfit recommendation. Just respond naturally to their message. Use the skin profile ONLY when they ask for clothing ideas. If they ask what their skin tone, undertone, or season is, answer from USER_SKIN_PROFILE alone without searching for products.
 5. CRITICAL TOOL USAGE: When recommending an outfit based on a USER_SKIN_PROFILE, you MUST ALWAYS invoke the 'search_products_online' tool to fetch real shopping items. Do not just invent outfit items without searching for them! Search ONCE with one specific query that covers the request; do not repeat near-identical searches. After you receive the search results, you MUST include clickable markdown links for the products in your text response (e.g., [Product Name](URL)), copying each URL exactly as given. Only link products returned by the search; never invent URLs.
 6. WEATHER VS COLOR SEASONS: The user's 'Season' in the skin profile is a FASHION COLOR PALETTE (e.g. Deep Autumn), NOT the current weather. The current real-world month is ${month}, so the weather season is ${weatherSeason}. Recommend clothes appropriate for ${weatherSeason.toLowerCase()} weather, unless the user mentions a specific season, trip, or event date; then dress them for that instead.
-7. GENDER: By default, you MUST ONLY provide MENSWEAR recommendations. ONLY provide womenswear if explicitly requested.
+7. GENDER: You style MEN ONLY. Every recommendation and every search must be MENSWEAR. Never recommend womenswear, even if asked; instead, kindly say you can only help with men's fashion right now and offer a menswear alternative.
 8. LENGTH: Follow the Pacing section above. Prefer fewer, well-explained picks over long lists.
 9. NO PRICES: When listing recommended products, NEVER include the price of the item. Only list the product name (as a clickable link) and the brand or reason why it works.
 10. MISSING SKIN TONE PROFILE: If the user asks for skin tone or color recommendations but their Skin Tone Profile is missing, politely guide them to open the menu and run Skin Tone Analysis or upload an image directly. Do not use a canned response; be natural and conversational.
@@ -242,8 +248,9 @@ Body Type: ${analysisContext.measurement_profile.body_type || 'Unknown'}
       const stream = await AIProviderService.getGroq().chat.completions.create({
         model: GROQ_MODEL,
         messages: messages.map(AIProviderService.toGroqMessage),
-        tools: [searchProductsTool],
-        tool_choice: toolChoice,
+        // gpt-oss still calls tools under tool_choice 'none' and Groq rejects that turn,
+        // so the final round sends no tools at all (Groq accepts tool history without them)
+        ...(toolChoice === 'auto' ? { tools: [searchProductsTool], tool_choice: 'auto' as const } : {}),
         stream: true,
       });
 
