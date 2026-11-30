@@ -16,7 +16,7 @@ import { Image, ImageLoadEventData } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -297,9 +297,10 @@ export default function TryOnScreen() {
   const handleSaveResult = async () => {
     if (!resultImage) return;
     try {
-      const { status } = await MediaLibrary.requestPermissionsAsync();
+      // Write-only: saving a photo doesn't need read access to the whole library
+      const { status } = await MediaLibrary.requestPermissionsAsync(true);
       if (status !== 'granted') {
-        showToast('Storage permission is required to save images.');
+        showToast('Photo library permission is required to save images.');
         return;
       }
 
