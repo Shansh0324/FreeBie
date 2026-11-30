@@ -12,7 +12,8 @@ class AvatarGenerator:
     """
     
     def __init__(self):
-        self.smpl = SMPLService()
+        # FreeBie styles men only, and the male body fits male scans ~2x closer than neutral
+        self.smpl = SMPLService(gender="male")
         self.mapper = BodyShapeMapper()
         self.optimizer = MeshOptimizer()
         self.exporter = GLBExporter()
@@ -22,15 +23,11 @@ class AvatarGenerator:
         """
         Generates an avatar and saves it, returning the metadata.
         """
-        # 1. Map measurements to SMPL betas
-        betas = self.mapper.measurements_to_betas(measurements, body_type)
-        
-        # 2. Determine scale factor (SMPL-X default neutral is ~166cm)
-        # We scale the whole mesh to roughly match the target height
-        scale_factor = height_cm / 166.0 if height_cm > 0 else 1.0
-        
-        # 3. Generate raw mesh from SMPL
-        vertices, faces = self.smpl.generate_mesh(betas, scale_factor=scale_factor)
+        # 1. Fit SMPL-X shape so the mesh's height, girths and limb lengths match the scan
+        betas = self.mapper.fit_betas(self.smpl.model, measurements, height_cm)
+
+        # 3. Generate raw mesh from SMPL (height is part of the fit, so no extra scaling)
+        vertices, faces = self.smpl.generate_mesh(betas)
         
         # 4. Optimize mesh
         optimized_mesh = self.optimizer.optimize(vertices, faces)

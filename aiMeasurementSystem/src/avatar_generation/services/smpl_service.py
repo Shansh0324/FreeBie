@@ -49,6 +49,7 @@ class SMPLService:
                 model_type="smplx",
                 gender=self.gender,
                 ext=self.ext,
+                num_betas=16,  # must match NUM_BETAS in body_shape_mapper
                 use_pca=False,
                 flat_hand_mean=True
             ).to(self.device)
