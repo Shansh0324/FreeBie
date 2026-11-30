@@ -1,4 +1,5 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { File } from 'expo-file-system';
 import { API_BASE_URL } from '../config/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { refreshAccessToken } from './axios/interceptors';
@@ -27,9 +28,10 @@ export const prepareImage = async (uri: string, width = 1080): Promise<string> =
   }
 };
 
+// Global fetch is expo/fetch (SDK 58), which rejects RN's `{ uri, name, type }` parts;
+// it needs a Blob-like with bytes(), which expo-file-system's File is.
 export const appendImage = (formData: FormData, field: string, uri: string) => {
-  // @ts-ignore React Native FormData file format
-  formData.append(field, { uri, name: `${field}.jpg`, type: 'image/jpeg' });
+  formData.append(field, new File(uri));
 };
 
 /**

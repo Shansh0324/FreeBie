@@ -5,7 +5,7 @@ import { logger } from '../../utils/logger';
 import { useAuthStore } from '../../store/useAuthStore';
 import { API_BASE_URL } from '../../config/api';
 import { refreshAccessToken } from '../axios/interceptors';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { appendImage, prepareImage } from '../upload';
 
 export type TryOnStatus = 'pending' | 'processing' | 'completed' | 'failed';
 
@@ -22,17 +22,6 @@ export interface ITryOnJob {
 // The try-on models work at 768x1024, so a full-resolution photo only slows the upload
 const TRY_ON_IMAGE_WIDTH = 768;
 const START_REQUEST_TIMEOUT_MS = 60000;
-
-const resizeForTryOn = async (imageUri: string): Promise<string> => {
-  try {
-    const rendered = await ImageManipulator.manipulate(imageUri).resize({ width: TRY_ON_IMAGE_WIDTH }).renderAsync();
-    const saved = await rendered.saveAsync({ compress: 0.85, format: SaveFormat.JPEG });
-    return saved.uri;
-  } catch (error) {
-    logger.warn('[AIService] Could not resize try-on image, uploading original:', error);
-    return imageUri;
-  }
-};
 
 export const aiService = {
   /**
@@ -58,13 +47,7 @@ export const aiService = {
       formData.append('garmentUrl', garmentUrl);
 
       if (imageUri) {
-        const uploadUri = await resizeForTryOn(imageUri);
-        // @ts-ignore React Native FormData file format
-        formData.append('image', {
-          uri: uploadUri,
-          name: 'try-on-image.jpg',
-          type: 'image/jpeg',
-        });
+        appendImage(formData, 'image', await prepareImage(imageUri, TRY_ON_IMAGE_WIDTH));
       }
 
       // Use native fetch to avoid Axios FormData boundary issues in React Native
