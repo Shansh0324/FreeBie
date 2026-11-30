@@ -1,6 +1,6 @@
 import mediapipe as mp
 import numpy as np
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 mp_pose = mp.solutions.pose
 
@@ -17,10 +17,18 @@ class PoseExtractor:
         """
         Extracts pose landmarks from an RGB image.
         """
+        return self.process(image)[0]
+
+    def process(self, image: np.ndarray) -> Tuple[Optional[Any], Optional[np.ndarray]]:
+        """
+        Landmarks plus the pose model's own full-body mask (255 = body), which is far sharper
+        on a standing person than the selfie segmentation model.
+        """
         results = self.pose.process(image)
-        if not results.pose_landmarks:
-            return None
-        return results.pose_landmarks
+        mask = None
+        if results.segmentation_mask is not None:
+            mask = (results.segmentation_mask > 0.5).astype(np.uint8) * 255
+        return results.pose_landmarks, mask
 
     def get_landmark_dict(self, landmarks: Any, image_width: int, image_height: int) -> Dict[str, Dict[str, float]]:
         """
